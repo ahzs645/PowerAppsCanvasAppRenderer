@@ -8,6 +8,7 @@ import { parsePowerYAML, extractOnStart, loadAppFromFiles, type LoadedApp } from
 import { parseConnectionsConfig, type ConnectionsConfig } from './utils/connections';
 import defaultYaml from './default.yaml?raw';
 import defaultConnections from './default-connections.json';
+import { fetchRemoteApp, readLinkOptions } from './utils/remoteApp';
 
 interface AppState extends LoadedApp { title: string; }
 
@@ -62,6 +63,11 @@ async function filesFromDataTransfer(dt: DataTransfer): Promise<{ name: string; 
 }
 
 const Preview: React.FC = () => {
+    // ?app=, ?screen=, ?size= and ?embed= (see utils/remoteApp.ts). Read once: the page is the app's host.
+    const link = React.useMemo(() => readLinkOptions(), []);
+    const [remote, setRemote] = React.useState<{ url: string; origin: string; foreign: boolean } | null>(null);
+    const [status, setStatus] = React.useState<'ready' | 'loading' | 'failed'>(link.app ? 'loading' : 'ready');
+
     const initialApp = React.useMemo<AppState>(() => {
         const screens = parsePowerYAML(defaultYaml) || {};
         const names = Object.keys(screens);
@@ -86,22 +92,23 @@ const Preview: React.FC = () => {
         cn: connConfig?.connectorResponses ? Object.keys(connConfig.connectorResponses).length : 0,
     }), [connConfig]);
 
-    const [size, setSize] = React.useState<Size>({ w: 1366, h: 768 });
+    const [size, setSize] = React.useState<Size>(link.size ?? { w: 1366, h: 768 });
     const [zoom, setZoom] = React.useState<'fit' | number>('fit');
     const [avail, setAvail] = React.useState({ w: 1200, h: 700 });
     const stageRef = React.useRef<HTMLDivElement>(null);
 
     React.useLayoutEffect(() => {
-        const measure = () => { const el = stageRef.current; if (el) setAvail({ w: el.clientWidth - 48, h: el.clientHeight - 48 }); };
+        const pad = link.embed ? 0 : 48;
+        const measure = () => { const el = stageRef.current; if (el) setAvail({ w: el.clientWidth - pad, h: el.clientHeight - pad }); };
         measure();
         window.addEventListener('resize', measure);
         return () => window.removeEventListener('resize', measure);
-    }, []);
+    }, [link.embed, status]);
 
     const scale = zoom === 'fit' ? Math.min(1, avail.w / size.w, avail.h / size.h) : zoom;
     const presetMatch = SIZE_PRESETS.find(p => p.w === size.w && p.h === size.h);
 
-    const loadFiles = React.useCallback((files: { name: string; text: string }[], title: string) => {
+    const loadFiles = React.useCallback((files: { name: string; text: string }[], title: string, screen?: string | null) => {
         // A connections.json dropped alongside the app becomes the active fake-connections config.
         const connFile = files.find(f => CONN_RE.test(f.name));
         if (connFile) setConnText(connFile.text);
@@ -111,16 +118,47 @@ const Preview: React.FC = () => {
         if (!loaded.names.length) { setLoadError('No screens found in those .pa.yaml files.'); return; }
         setLoadError(null);
         setApp({ ...loaded, title });
-        setActiveScreen(loaded.startScreen || loaded.names[0]);
+        setActiveScreen(screen && loaded.names.includes(screen) ? screen : (loaded.startScreen || loaded.names[0]));
         setSelectedControlName(null);
         setAppKey(k => k + 1);
     }, []);
+
+    // An app named in the link: fetch it once, on start.
+    React.useEffect(() => {
+        if (!link.app) return;
+        let cancelled = false;
+        fetchRemoteApp(link.app).then(found => {
+            if (cancelled) return;
+            if (found.connectionsText != null) setConnText(found.connectionsText);
+            if (!link.size && found.size) setSize(found.size);
+            const origin = new URL(found.url).origin;
+            setRemote({ url: found.url, origin, foreign: found.foreign });
+            loadFiles(found.files, found.title, link.screen ?? found.startScreen);
+            document.title = `${found.title} · Canvas App Renderer`;
+            setStatus('ready');
+        }).catch((err: unknown) => {
+            if (cancelled) return;
+            setLoadError(`Could not load the app: ${err instanceof Error ? err.message : String(err)}`);
+            setStatus('failed');
+        });
+        return () => { cancelled = true; };
+    }, [link, loadFiles]);
+
+    // Keep the open screen in the address, so a link can point at it.
+    React.useEffect(() => {
+        if (!remote || status !== 'ready' || !activeScreen) return;
+        const url = new URL(window.location.href);
+        if (url.searchParams.get('screen') === activeScreen) return;
+        url.searchParams.set('screen', activeScreen);
+        window.history.replaceState(null, '', url.href);
+    }, [remote, status, activeScreen]);
 
     const onDrop = React.useCallback(async (e: React.DragEvent) => {
         e.preventDefault();
         setDragOver(false);
         try {
             const files = await filesFromDataTransfer(e.dataTransfer);
+            setRemote(null);
             loadFiles(files, 'dropped folder');
         } catch (err: any) { setLoadError(String(err?.message || err)); }
     }, [loadFiles]);
@@ -130,6 +168,8 @@ const Preview: React.FC = () => {
         const wanted = list.filter(f => (PA_RE.test(f.name) || CONN_RE.test(f.name)) && !f.name.startsWith('_'));
         const files = await Promise.all(wanted.map(async f => ({ name: f.name, text: await f.text() })));
         const root = (list[0] as any)?.webkitRelativePath?.split('/')[0];
+        setRemote(null);
+        setStatus('ready');
         loadFiles(files, root || 'selected folder');
         e.target.value = '';
     }, [loadFiles]);
@@ -139,9 +179,9 @@ const Preview: React.FC = () => {
     return (
         <FluentProvider theme={webLightTheme} style={{ height: '100vh', background: '#1f2430' }}>
             <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', fontFamily: 'Segoe UI, system-ui, sans-serif' }}>
-                <header style={{ height: 48, flex: '0 0 auto', background: '#11141c', color: '#e8eaed', display: 'flex', alignItems: 'center', gap: 14, padding: '0 16px', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+                {!link.embed && <header style={{ height: 48, flex: '0 0 auto', background: '#11141c', color: '#e8eaed', display: 'flex', alignItems: 'center', gap: 14, padding: '0 16px', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
                     <strong style={{ fontSize: 14 }}>Canvas App Renderer</strong>
-                    <span style={{ fontSize: 12, color: '#9aa0ab' }}>{app.title}</span>
+                    <span style={{ fontSize: 12, color: '#9aa0ab' }}>{app.title}{remote && <span title={remote.url}> · from {remote.foreign ? remote.origin : 'this site'}</span>}</span>
                     {app.names.length > 1 && (
                         <select
                             value={activeScreen}
@@ -197,20 +237,32 @@ const Preview: React.FC = () => {
                         />
                     </div>
                     <input ref={fileInputRef} type="file" multiple style={{ display: 'none' }} onChange={onPick} {...({ webkitdirectory: '', directory: '' } as any)} />
-                </header>
+                </header>}
 
-                {loadError && (
+                {remote?.foreign && (
+                    <div role="note" style={{ background: '#3b2f0b', color: '#fde68a', fontSize: 12, padding: '6px 16px' }}>
+                        Preview of an app from {remote.origin}, not from this site. Do not type anything into it that you would not post publicly.
+                    </div>
+                )}
+
+                {loadError && status !== 'failed' && (
                     <div style={{ background: '#7f1d1d', color: '#fecaca', fontSize: 12, padding: '6px 16px' }}>{loadError}</div>
                 )}
 
                 <div
                     ref={stageRef}
-                    style={{ flex: 1, overflow: 'auto', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', padding: 24, position: 'relative' }}
+                    style={{ flex: 1, overflow: 'auto', display: 'flex', justifyContent: 'center', alignItems: link.embed ? 'center' : 'flex-start', padding: link.embed ? 0 : 24, position: 'relative' }}
                     onDragOver={e => { e.preventDefault(); setDragOver(true); }}
                     onDragLeave={e => { if (e.currentTarget === e.target) setDragOver(false); }}
                     onDrop={onDrop}
                 >
-                    <InspectContext.Provider value={inspect}>
+                    {status === 'loading' && (
+                        <div role="status" style={{ color: '#cbd0d8', fontSize: 14, marginTop: 80 }}>Loading the app…</div>
+                    )}
+                    {status === 'failed' && (
+                        <div role="alert" style={{ color: '#fecaca', fontSize: 14, marginTop: 80, maxWidth: 640, lineHeight: 1.5 }}>{loadError}</div>
+                    )}
+                    {status === 'ready' && <InspectContext.Provider value={inspect}>
                         {/* Outer reserves the scaled footprint; inner renders at true size and is transform-scaled. */}
                         <div style={{ width: size.w * scale, height: size.h * scale, flex: '0 0 auto' }}>
                             <div style={{
@@ -231,7 +283,7 @@ const Preview: React.FC = () => {
                                 </PowerFxProvider>
                             </div>
                         </div>
-                    </InspectContext.Provider>
+                    </InspectContext.Provider>}
 
                     {dragOver && (
                         <div style={{

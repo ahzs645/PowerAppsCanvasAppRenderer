@@ -1,4 +1,14 @@
-# React + TypeScript + Vite
+# Canvas App Renderer
+
+Renders Power Apps canvas apps from their source (`*.pa.yaml`) in the browser, with a Power Fx interpreter and fake data sources, so an app can be looked at without Power Apps or a Microsoft account.
+
+- Run it: `npm ci && npm run dev`, then **Open app folder…** and pick a folder with `.pa.yaml` files.
+- Fake data and connectors: [aidocs/local-first-renderer.md](aidocs/local-first-renderer.md).
+- Open an app from a link, or host a preview of one on a static site such as GitHub Pages: [docs/hosting-an-app.md](docs/hosting-an-app.md).
+
+---
+
+## About the Vite template
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 

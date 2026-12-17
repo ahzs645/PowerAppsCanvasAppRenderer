@@ -1,0 +1,6 @@
+{
+  "format": "canvas-app-manifest-v1",
+  "title": "Connected app example",
+  "files": ["Src/App.pa.yaml", "Src/HomeScreen.pa.yaml"],
+  "connections": "connections.json"
+}

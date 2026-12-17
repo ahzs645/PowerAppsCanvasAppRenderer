@@ -37,6 +37,10 @@ jobs:
       - name: Build
         run: npm run build
 
+      # Publish the examples, so ?app=examples/connected-app/app.json works on the site.
+      - name: Add examples
+        run: cp -r examples dist/examples
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
