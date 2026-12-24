@@ -1,8 +1,10 @@
 import React from 'react';
 import PositionWrapper from './PositionWrapper';
 import { usePowerFx } from '../context/PowerFxContext';
-import { noteProblem } from '../utils/powerfx';
-import { choiceText, defaultChoice, defaultChoices } from '../utils/choices';
+import { noteProblem, markRow, type Scope } from '../utils/powerfx';
+import { isBehavior } from '../utils/behavior';
+import { startingValues } from '../utils/starting';
+import type { ComponentDefinition } from '../utils/parser';
 import {
     LabelRenderer,
     ButtonRenderer,
@@ -19,7 +21,22 @@ import {
     ComboboxRenderer,
     ScreenRenderer,
     ToggleRenderer,
+    hasIcon,
+    toDisplay,
 } from './renderers/BasicRenderers';
+import {
+    HtmlRenderer, CheckboxRenderer, SliderRenderer, RatingRenderer, ChoicesRenderer, TimerRenderer, ProgressRenderer, SpinnerRenderer, LinkRenderer, BadgeRenderer,
+    ShapeRenderer, ChartRenderer, LegendRenderer, DataTableRenderer, RichTextRenderer, MediaRenderer, type TableColumn,
+} from './renderers/MoreRenderers';
+
+import {
+    AutoWidthLabelRenderer, ElevationRenderer, KitIconRenderer, KeyedRenderer, SearchBoxRenderer, DetailsListRenderer, PersonaRenderer, HeaderRenderer, CardRenderer, InfoButtonRenderer, ShimmerRenderer, FilesRenderer,
+} from './renderers/KitRenderers';
+
+/** The gallery row or component instance the control sits in. */
+const ScopeContext = React.createContext<Scope | undefined>(undefined);
+/** The form a card belongs to. */
+const FormContext = React.createContext<{ key: string; item: any } | null>(null);
 
 interface ControlMapperProps {
     control: any;
@@ -35,21 +52,15 @@ interface ControlMapperProps {
     itemContext?: any;
 }
 
-const KNOWN_TYPES = new Set(['label', 'button', 'textinput', 'icon', 'toggle', 'image', 'gallery', 'datepicker', 'rectangle', 'groupcontainer', 'dropdown', 'combobox', 'form', 'typeddatacard', 'screen', 'circle', 'text', 'canvascomponent']);
+const KNOWN_TYPES = new Set(['label', 'button', 'textinput', 'icon', 'toggle', 'image', 'gallery', 'datepicker', 'rectangle', 'groupcontainer', 'dropdown', 'combobox', 'form', 'typeddatacard', 'screen', 'circle', 'text', 'canvascomponent',
+    'htmltext', 'checkbox', 'slider', 'rating', 'radio', 'listbox', 'tablist', 'timer', 'progress', 'spinner', 'link', 'badge', 'shape', 'piechart', 'barchart', 'linechart', 'legend', 'datatable', 'datatablecolumn', 'richtext', 'audio', 'video', 'nothing',
+    'autowidthlabel', 'elevation', 'kiticon', 'pivot', 'nav', 'commandbar', 'contextmenu', 'subwaynav', 'breadcrumb', 'taglist', 'searchbox', 'detailslist', 'persona', 'facepile', 'shimmer', 'card', 'header', 'infobutton', 'attachments', 'addmedia']);
 
 /** What other controls read from an input before anyone has touched it. */
-const startingValues = (type: string, props: any): Record<string, any> => {
-    switch (type) {
-        case 'textinput': return { Text: String(props.Value ?? props.Default ?? '') };
-        case 'toggle': return { Value: Boolean(props.Checked || props.Default) };
-        case 'datepicker': return { SelectedDate: props.SelectedDate ?? props.DefaultDate ?? null };
-        case 'dropdown': { const row = defaultChoice(props); return { Selected: row, SelectedText: { Value: choiceText(row, props) } }; }
-        case 'combobox': { const rows = defaultChoices(props); return { Selected: rows[rows.length - 1] ?? null, SelectedItems: rows }; }
-        case 'gallery': return { AllItems: props.Items, Selected: props.Default ?? props.Items?.[0] ?? null };
-        default: return {};
-    }
-};
+const KEYED = { pivot: 'tabs', nav: 'nav', commandbar: 'bar', contextmenu: 'menu', subwaynav: 'steps', breadcrumb: 'path', taglist: 'tags' } as const;
 
+const EXTRA_KEYS = ['TemplateHeight', 'AllItemsCount', 'Text', 'Value', 'Selected', 'SelectedItems', 'SelectedText', 'SelectedDate', 'AllItems', 'HtmlText', 'Mode', 'Valid', 'Unsaved', 'Error', 'ErrorKind', 'LastSubmit',
+    'SearchText', 'SelectedKey', 'SortEventColumn', 'SortEventDirection', 'EventName', 'AutoWidth', 'Media', 'FileName', 'Attachments'];
 const SKIP_KEYS = new Set(['As', 'ControlName', '_Children', 'Control', '_ControlType', 'Properties', 'Variant']);
 
 const ControlMapper: React.FC<ControlMapperProps> = ({
@@ -66,57 +77,129 @@ const ControlMapper: React.FC<ControlMapperProps> = ({
     itemContext,
 }) => {
     const { evaluate, execute: runAction, registerControl, setLive, store, version } = usePowerFx();
-    const execute = React.useCallback((action: string, item?: any, self?: any) => runAction(action, item, self, parentProps), [runAction, parentProps]);
+    const scope = React.useContext(ScopeContext);
+    const form = React.useContext(FormContext);
+    const [measured, setMeasured] = React.useState<{ Width?: number; Height?: number } | null>(null);
+    const execute = React.useCallback((action: string, item?: any, self?: any) => runAction(action, item, self, parentProps, scope), [runAction, parentProps, scope]);
 
     if (!control || !control.As) return null;
     const type = control.As.toLowerCase();
+    const key: string = (scope?.prefix ?? '') + control.ControlName;
+    const component: ComponentDefinition | undefined = control._Component;
 
-    // Evaluate all properties (lazy formulas -> values) for this control.
-    const evaluatedControl = React.useMemo(() => {
-        const result: any = { ...control };
-
+    // Every property is worked out when something first asks for it, so Self.Width is ready for the property that reads it.
+    const { evaluated: evaluatedControl, inside } = React.useMemo(() => {
+        const self: any = { ControlName: control.ControlName, _Key: key, As: control.As, _ControlType: control._ControlType, _Packaged: control._Packaged };
+        for (const name of ['Variant', 'OnSelect', ...Object.keys(control).filter(isBehavior)]) if (control[name] !== undefined) self[name] = control[name];
+        const within: Scope | undefined = component ? { prefix: `${key}/`, binds: { [component.name]: self }, own: !component.globals, outer: component.globals ? scope : undefined } : undefined;
+        const behaviors = new Set(component?.behaviors);
+        const define = (name: string, raw: any, from: Scope | undefined, item: any) => {
+            let known = typeof raw !== 'string', value = raw, busy = false;
+            Object.defineProperty(self, name, { enumerable: true, configurable: true, get: () => {
+                if (known) return value;
+                if (busy) return null; // a property that reads itself
+                busy = true;
+                value = evaluate(raw, self, parentProps, item, from);
+                if (name === 'Items' && type === 'gallery' && !Array.isArray(value)) value = [];
+                busy = false; known = true;
+                return value;
+            } });
+        };
+        // A property with parameters is called like a function, with its parameters as names in the formula.
+        let deep = 0;
+        const called = (name: string, raw: any, from: Scope | undefined) => Object.defineProperty(self, name, { enumerable: true, configurable: true, value: (...given: any[]) => {
+            if (deep > 100) return null;
+            deep++;
+            try { return evaluate(raw, self, parentProps, itemContext, { ...(from ?? { prefix: '' }), binds: { [component!.name]: self, ...from?.binds, ...Object.fromEntries(component!.params[name].map((p, i) => [p, given[i] ?? null])) } }); } finally { deep--; }
+        } });
+        for (const name of Object.keys(control)) {
+            if (SKIP_KEYS.has(name) || name.startsWith('_') || isBehavior(name) || behaviors.has(name)) continue;
+            // Packages copy what the component says itself into the instance: that is still the component's own formula.
+            if (component && control[name] === component.defaults[name] && !component.behaviors.includes(name) && component.custom.includes(name)) { if (component.params[name]) called(name, control[name], within); else define(name, control[name], within, undefined); continue; }
+            if (component?.params[name] && !component.outputs.includes(name)) { called(name, control[name], scope); continue; }
+            define(name, control[name], scope, itemContext);
+        }
+        if (component) {
+            for (const [name, raw] of Object.entries(component.defaults)) if (!behaviors.has(name) && !isBehavior(name) && (control[name] === undefined || component.outputs.includes(name))) { if (component.params[name]) called(name, raw, within); else define(name, raw, within, undefined); }
+            // Inside the component its events are called like functions: Header.OnMenu()
+            for (const name of behaviors) {
+                const formula = control[name] ?? component.defaults[name];
+                Object.defineProperty(self, name, { enumerable: name !== 'OnSelect', configurable: true, value: () => (formula ? evaluate(formula, self, parentProps, itemContext, scope) : null) });
+            }
+        }
         if (type === 'screen') {
-            result.X = result.X ?? 0;
-            result.Y = result.Y ?? 0;
-            result.Width = result.Width ?? '100%';
-            result.Height = result.Height ?? '100%';
+            self.X ??= 0; self.Y ??= 0;
+            const app = store.controls.App;
+            if (!('Width' in self)) self.Width = app?.Width ?? '100%';
+            if (!('Height' in self)) self.Height = app?.Height ?? '100%';
         }
-
-        // Galleries: evaluate Items first so Self.AllItems is available to other props.
-        let allItems: any;
-        if (type === 'gallery' && typeof control.Items === 'string') {
-            allItems = evaluate(control.Items, result, parentProps, itemContext);
-            result.Items = Array.isArray(allItems) ? allItems : [];
+        // The size it came out at, where the container or its text decides that.
+        if (measured) for (const side of ['Width', 'Height'] as const) if (measured[side] !== undefined) Object.defineProperty(self, side, { enumerable: true, configurable: true, writable: true, value: measured[side] });
+        // What the control holds now: Self.Value, Self.Selected. These are kept out of a copy of the properties.
+        const starting = () => startingValues(type, self);
+        for (const name of EXTRA_KEYS) {
+            const live = store.live[key];
+            if (live && name in live) { if (!(name in self) || type === 'form' || type === 'typeddatacard') Object.defineProperty(self, name, { enumerable: false, configurable: true, value: live[name] }); }
+            else if (!(name in self)) Object.defineProperty(self, name, { enumerable: false, configurable: true, get: () => starting()[name] ?? null });
         }
-        const selfForEval = type === 'gallery' ? { ...result, AllItems: result.Items } : result;
-
-        const selfRefKeys: string[] = [];
-        Object.keys(control).forEach(key => {
-            if (SKIP_KEYS.has(key) || key.startsWith('On')) return;
-            if (type === 'gallery' && key === 'Items') return;
-            const rawValue = control[key];
-            if (typeof rawValue === 'string') {
-                result[key] = evaluate(rawValue, selfForEval, parentProps, itemContext);
-                if (rawValue.includes('Self.')) selfRefKeys.push(key);
-            }
-        });
-
-        // Second pass: resolve props that referenced Self.<sibling> now that
-        // siblings are evaluated.
-        if (selfRefKeys.length) {
-            const self2 = type === 'gallery' ? { ...result, AllItems: result.Items } : { ...result };
-            for (const key of selfRefKeys) {
-                result[key] = evaluate(control[key], self2, parentProps, itemContext);
-            }
-        }
-        return result;
+        if (type === 'form' && /view/i.test(String(self.Mode))) self.DisplayMode = 'DisplayMode.View';
+        const evaluated: any = { ...self };
+        // A font the computer lacks falls back to one like it, not to the browser's serif one.
+        if (typeof evaluated.Font === 'string' && evaluated.Font && !evaluated.Font.includes(',')) evaluated.Font = `"${evaluated.Font.replace(/["']/g, '').replace(/^Font\./, '')}", "Segoe UI", Inter, system-ui, sans-serif`;
+        if (/none$/i.test(String(evaluated.BorderStyle ?? ''))) evaluated.BorderThickness = 0;
+        return { evaluated, inside: within };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [control, parentProps, evaluate, itemContext, version]);
+    }, [control, parentProps, evaluate, itemContext, version, scope, measured]);
+
+    // In an auto-layout container the container decides, and a label can grow with its text: use what came out.
+    const align = String(evaluatedControl.AlignInContainer ?? '');
+    const upright = /vertical/i.test(String(parentProps?.LayoutDirection ?? ''));
+    const placed = Boolean(isParentAutoLayout && align);
+    const stretched = placed && (/stretch/i.test(align) || (/setby/i.test(align) && /stretch/i.test(String(parentProps?.LayoutAlignItems ?? ''))));
+    const fills = placed && Number(evaluatedControl.FillPortions) > 0;
+    const grows = type === 'label' && (evaluatedControl.AutoHeight === true || evaluatedControl.AutoHeight === 'true') && control._Packaged;
+    const measures = stretched || fills || grows;
+    const wide = !grows && (upright ? stretched : fills), tall = Boolean(grows || (upright ? fills : stretched));
+    // Two controls that size each other could go on for ever: a run of changes without a pause is cut short.
+    const sized = React.useRef({ n: 0, at: 0, w: -1, h: -1 });
+    const onSize = React.useCallback((w: number, h: number) => {
+        const s = sized.current, now = Date.now();
+        if (Math.abs(s.w - w) < 1 && Math.abs(s.h - h) < 1) return;
+        s.n = now - s.at > 500 ? 0 : s.n + 1; s.at = now;
+        if (s.n > 20) return;
+        s.w = w; s.h = h;
+        setMeasured({ ...(wide ? { Width: w } : {}), ...(tall ? { Height: h } : {}) });
+    }, [wide, tall]);
+    React.useEffect(() => { if (!measures) setMeasured(null); }, [measures]);
+    const own = evaluatedControl;
 
     // Register evaluated props + OnSelect handler for cross-control refs / Select().
     React.useEffect(() => {
-        registerControl(control.ControlName, { ...evaluatedControl, ...startingValues(type, evaluatedControl) }, control.OnSelect);
-    }, [control.ControlName, evaluatedControl, registerControl, control.OnSelect, type]);
+        const record = { ...own, ...startingValues(type, evaluatedControl) };
+        const place = { scope, parent: parentProps, item: itemContext };
+        registerControl(key, record, control.OnSelect, place);
+        // Outside the gallery the plain name stands for the control of the last row. Every row says so in turn, which is no change.
+        if (scope?.gallery) registerControl((scope.outer?.prefix ?? '') + control.ControlName, record, control.OnSelect, { ...place, quiet: true });
+    }, [key, control.ControlName, own, evaluatedControl, registerControl, control.OnSelect, type, scope, parentProps, itemContext]);
+
+    const source = type === 'form' && typeof control.DataSource === 'string' ? control.DataSource.replace(/^=\s*/, '').trim().replace(/^\[@(.*)\]$/, '$1').replace(/^'(.*)'$/, '$1') : null;
+    const formNow = type === 'form' ? { ...evaluatedControl, ...startingValues(type, evaluatedControl), ...store.live[key] } : null;
+    const adding = /new/i.test(String(formNow?.Mode ?? ''));
+    const formItem = React.useMemo(() => (type !== 'form' ? null : adding ? {} : Array.isArray(evaluatedControl.Item) ? evaluatedControl.Item[0] ?? null : evaluatedControl.Item ?? null), [type, adding, evaluatedControl.Item]);
+    const formValue = React.useMemo(() => (type === 'form' ? { key, item: formItem } : null), [type, key, formItem]);
+    React.useEffect(() => {
+        if (type === 'form') Object.assign(store.forms[key] ??= { source, item: null, cards: {} }, { source, item: formItem, onSuccess: control.OnSuccess, onFailure: control.OnFailure, onReset: control.OnReset, scope });
+        if (type === 'typeddatacard' && form) {
+            const names: string[] = [];
+            const collect = (nodes: any[]) => nodes?.forEach(n => { names.push((scope?.prefix ?? '') + n.ControlName); collect(n._Children); });
+            collect(control._Children);
+            // The column by the name formulas use for it, which can differ from the one the table keeps.
+            const shown = /^=?\s*ThisItem\.(?:'((?:[^']|'')+)'|(\w+))\s*$/.exec(control.Default ?? '');
+            const cards = (store.forms[form.key] ??= { source: null, item: null, cards: {} }).cards;
+            cards[key] = { field: shown?.[1] ?? shown?.[2] ?? toDisplay(evaluatedControl.DataField), title: toDisplay(evaluatedControl.DisplayName), update: evaluatedControl.DataField ? control.Update : undefined, required: evaluatedControl.Required === true, scope, self: evaluatedControl, item: itemContext, inside: names };
+        }
+    });
+    React.useEffect(() => () => { if (type === 'form') delete store.forms[key]; else if (type === 'typeddatacard' && form) delete store.forms[form.key]?.cards[key]; }, [type, key, form, store]);
 
     // OnVisible runs each time a screen opens, after the OnHidden of the one before it. The children
     // are registered by then, so it can Select() a button of its own screen.
@@ -132,23 +215,37 @@ const ControlMapper: React.FC<ControlMapperProps> = ({
 
     React.useEffect(() => {
         if (!KNOWN_TYPES.has(type)) noteProblem(store, `${control._ControlType || type} is not drawn: a dashed box takes its place.`);
-    }, [type, control._ControlType, store]);
+        if (type === 'icon' && !hasIcon(evaluatedControl.Icon)) noteProblem(store, `${evaluatedControl.Icon} has no picture here: a star takes its place.`);
+    }, [type, control._ControlType, store, evaluatedControl.Icon]);
+
+    const parentForChildren = React.useMemo(() => {
+        if (type === 'form') return { ...own, ...startingValues(type, evaluatedControl), ...store.live[key] };
+        if (type === 'typeddatacard') return { ...own, Error: '', Valid: true, ...store.live[key] };
+        return own;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [own, type, key, version]);
 
     // Visibility (undefined / blank -> hidden, matching Power Apps).
     if (control.Visible !== undefined) {
         const v = evaluatedControl.Visible;
-        if (v === false || v === null || v === undefined || v === '' || v === 0 || v === 'false') return null;
+        if (v === false || v === null || v === undefined || v === '' || v === 0 || v === 'false') return type === 'timer' ? <div style={{ display: 'none' }}><TimerRenderer props={{ ...evaluatedControl, _itemContext: itemContext, _onAction: execute, _setLive: (values: any, quiet?: boolean) => setLive(key, values, quiet), _resets: store.resets[key] ?? 0, _watched: store.wanted.has(key) }} /></div> : null; // a hidden timer still runs
     }
 
     const isHighlighted = highlightedControls?.has(control.ControlName);
 
+    const depth = (() => { let n = 0; for (let at = scope; at; at = at.outer) n++; return n; })();
+    if (depth > 30) return null;
+
     const positionProps = {
         x: type === 'screen' ? 0 : evaluatedControl.X,
         y: type === 'screen' ? 0 : evaluatedControl.Y,
-        width: type === 'screen' ? '100%' : evaluatedControl.Width,
-        height: type === 'screen' ? '100%' : evaluatedControl.Height,
-        minWidth: evaluatedControl.LayoutMinWidth,
-        minHeight: evaluatedControl.LayoutMinHeight,
+        width: type === 'screen' ? '100%' : fills && !upright || stretched && upright ? 'auto' : evaluatedControl.Width,
+        height: type === 'screen' ? '100%' : grows || fills && upright || stretched && !upright ? 'auto' : evaluatedControl.Height,
+        alignSelf: placed && !stretched ? (/center/i.test(align) ? 'center' : /end/i.test(align) ? 'flex-end' : /start/i.test(align) ? 'flex-start' : 'auto') as React.CSSProperties['alignSelf'] : undefined,
+        onSize: measures ? onSize : undefined,
+        spills: type === 'infobutton' || type === 'contextmenu' || type === 'commandbar',
+        minWidth: placed && !fills ? undefined : evaluatedControl.LayoutMinWidth,
+        minHeight: placed && !fills ? undefined : evaluatedControl.LayoutMinHeight,
         fillPortions: evaluatedControl.FillPortions !== undefined ? Number(evaluatedControl.FillPortions) : undefined,
         name: control.ControlName,
         isHighlighted,
@@ -168,27 +265,28 @@ const ControlMapper: React.FC<ControlMapperProps> = ({
         _onAction: execute,
         _itemContext: itemContext,
         // Rows of a gallery share a control's name, so what was typed there is not kept for the next time the screen opens.
-        _live: itemContext === undefined ? store.live[control.ControlName] : undefined,
-        _setLive: (values: any, quiet?: boolean) => setLive(control.ControlName, values, quiet),
-        _resets: store.resets[control.ControlName] ?? 0,
+        _live: scope?.gallery ? undefined : store.live[key],
+        _setLive: (values: any, quiet?: boolean) => { if (scope?.gallery) setLive((scope.outer?.prefix ?? '') + control.ControlName, values, true); setLive(key, values, quiet); },
+        _resets: store.resets[key] ?? 0,
+        _watched: type === 'timer' && (store.wanted.has(key) || /Self\.Value/.test(control.Text ?? '')),
     };
 
-    const isContainerAutoLayout = control.Variant === 'AutoLayout';
+    const isContainerAutoLayout = control.Variant === 'AutoLayout' || type === 'form';
 
-    const childrenNodes = control._Children?.map((child: any, index: number) => (
+    const childrenNodes = (component ? component.children : control._Children)?.map((child: any, index: number) => (
         <ControlMapper
             key={child.ControlName || index}
             control={child}
             highlightedControls={highlightedControls}
             isParentAutoLayout={isContainerAutoLayout}
-            parentProps={evaluatedControl}
+            parentProps={parentForChildren}
             appId={appId}
             appImages={appImages}
             onImageUploaded={onImageUploaded}
             selectedControlName={selectedControlName}
             onSelectControl={onSelectControl}
             onContextMenu={onContextMenu}
-            itemContext={itemContext}
+            itemContext={component ? undefined : type === 'form' ? formItem ?? {} : itemContext}
         />
     ));
 
@@ -215,51 +313,46 @@ const ControlMapper: React.FC<ControlMapperProps> = ({
             break;
         case 'gallery': {
             const items: any[] = Array.isArray(evaluatedControl.Items) ? evaluatedControl.Items : [];
-            const tmpl = Number(evaluatedControl.TemplateSize) || 100;
-            const horizontal = control.Variant === 'Horizontal';
+            const horizontal = control.Variant === 'Horizontal' || /horizontal/i.test(String(evaluatedControl.Layout ?? ''));
+            const padding = Number(evaluatedControl.TemplatePadding) || 0;
+            const across = Math.max(1, Math.floor(Number(evaluatedControl.WrapCount) || 1));
+            const template = Number(evaluatedControl.TemplateSize) || 100;
+            const room = (horizontal ? Number(own.Height) : Number(own.Width)) || 0;
+            const side = Math.max(0, (room - padding * (across + 1)) / across);
+            const parentOfRow = { ...own, TemplateWidth: horizontal ? template : side, TemplateHeight: horizontal ? side : template, TemplateSize: template };
+            const shared = { control, galleryKey: key, scope, parentProps: parentOfRow, flexible: control._Flexible, highlightedControls, appId, appImages, onImageUploaded, selectedControlName, onSelectControl, onContextMenu };
             Renderer = (
                 <div style={{
-                    width: '100%', height: '100%',
+                    width: '100%', height: '100%', boxSizing: 'border-box',
                     display: 'flex',
-                    flexDirection: horizontal ? 'row' : 'column',
+                    flexDirection: horizontal === (across === 1) ? 'row' : 'column',
+                    flexWrap: across > 1 ? 'wrap' : undefined,
+                    alignContent: across > 1 ? 'flex-start' : undefined,
+                    gap: padding || undefined,
+                    padding: padding || undefined,
                     overflowX: horizontal ? 'auto' : 'hidden',
                     overflowY: horizontal ? 'hidden' : 'auto',
                     backgroundColor: evaluatedControl.Fill || 'transparent',
+                    border: evaluatedControl.BorderThickness > 0 && evaluatedControl.BorderColor && control._Packaged ? `${evaluatedControl.BorderThickness}px solid ${evaluatedControl.BorderColor}` : undefined,
                 }}>
                     {items.map((item, i) => (
-                        <div key={i}
+                        <GalleryRow key={i} index={i} item={item} {...shared}
                             // Selected is set before the pressed control's own formula runs. The gallery's OnSelect runs only
                             // for a control without a formula of its own, which in Power Apps is Select(Parent).
-                            onClickCapture={() => setLive(control.ControlName, { Selected: item }, true)}
-                            onClick={e => {
+                            onClickCapture={() => setLive(key, { Selected: item }, true)}
+                            onClick={(e: React.MouseEvent) => {
                                 const own = (e.target as HTMLElement).closest('[data-on-select]');
                                 if (own && e.currentTarget.contains(own)) return;
-                                if (control.OnSelect) execute(control.OnSelect, itemContext, evaluatedControl);
-                                else if (store.wanted.has(control.ControlName)) setLive(control.ControlName, { Selected: item });
+                                if (control.OnSelect) execute(control.OnSelect, item, evaluatedControl);
+                                else if (store.wanted.has(key)) setLive(key, { Selected: item });
                             }}
                             style={{
                             position: 'relative',
                             flex: '0 0 auto',
-                            width: horizontal ? tmpl : '100%',
-                            height: horizontal ? '100%' : tmpl,
-                        }}>
-                            {control._Children?.map((child: any, j: number) => (
-                                <ControlMapper
-                                    key={child.ControlName || j}
-                                    control={child}
-                                    highlightedControls={highlightedControls}
-                                    isParentAutoLayout={false}
-                                    parentProps={evaluatedControl}
-                                    itemContext={item}
-                                    appId={appId}
-                                    appImages={appImages}
-                                    onImageUploaded={onImageUploaded}
-                                    selectedControlName={selectedControlName}
-                                    onSelectControl={onSelectControl}
-                                    onContextMenu={onContextMenu}
-                                />
-                            ))}
-                        </div>
+                            boxSizing: 'border-box',
+                            width: horizontal ? template : across > 1 || padding ? side : '100%',
+                            height: horizontal ? (across > 1 || padding ? side : '100%') : template,
+                        }} />
                     ))}
                 </div>
             );
@@ -281,7 +374,8 @@ const ControlMapper: React.FC<ControlMapperProps> = ({
             Renderer = <ComboboxRenderer props={extendedProps} />;
             break;
         case 'form':
-            Renderer = <FormRenderer props={extendedProps}>{childrenNodes}</FormRenderer>;
+            Renderer = <FormContext.Provider value={formValue}><FormRenderer props={extendedProps}>{childrenNodes}</FormRenderer></FormContext.Provider>;
+            if (!adding && formItem == null && !control._Children?.some((c: any) => !/datacard/.test(c.As))) Renderer = <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#605e5c', fontSize: 14, backgroundColor: evaluatedControl.Fill || 'transparent' }}>No item to display</div>;
             break;
         case 'typeddatacard':
             Renderer = <TypedDataCardRenderer props={extendedProps}>{childrenNodes}</TypedDataCardRenderer>;
@@ -292,13 +386,56 @@ const ControlMapper: React.FC<ControlMapperProps> = ({
         case 'circle':
             Renderer = <CircleRenderer props={extendedProps} />;
             break;
+        case 'autowidthlabel': Renderer = <AutoWidthLabelRenderer props={extendedProps} />; break;
+        case 'elevation': Renderer = <ElevationRenderer props={extendedProps} />; break;
+        case 'kiticon': Renderer = <KitIconRenderer props={extendedProps} />; break;
+        case 'pivot': case 'nav': case 'commandbar': case 'contextmenu': case 'subwaynav': case 'breadcrumb': case 'taglist': Renderer = <KeyedRenderer props={extendedProps} as={KEYED[type as keyof typeof KEYED]} />; break;
+        case 'searchbox': Renderer = <SearchBoxRenderer props={extendedProps} />; break;
+        case 'detailslist': Renderer = <DetailsListRenderer props={extendedProps} />; break;
+        case 'persona': Renderer = <PersonaRenderer props={extendedProps} />; break;
+        case 'facepile': Renderer = <PersonaRenderer props={extendedProps} many />; break;
+        case 'header': Renderer = <HeaderRenderer props={extendedProps} />; break;
+        case 'card': Renderer = <CardRenderer props={extendedProps} />; break;
+        case 'infobutton': Renderer = <InfoButtonRenderer props={extendedProps} />; break;
+        case 'shimmer': Renderer = <ShimmerRenderer props={extendedProps} />; break;
+        case 'attachments': Renderer = <FilesRenderer props={extendedProps} />; break;
+        case 'addmedia': Renderer = <FilesRenderer props={extendedProps} picture />; break;
+        case 'htmltext': Renderer = <HtmlRenderer props={extendedProps} />; break;
+        case 'checkbox': Renderer = <CheckboxRenderer props={extendedProps} />; break;
+        case 'slider': Renderer = <SliderRenderer props={extendedProps} />; break;
+        case 'rating': Renderer = <RatingRenderer props={extendedProps} />; break;
+        case 'radio': Renderer = <ChoicesRenderer props={extendedProps} as="radio" />; break;
+        case 'listbox': Renderer = <ChoicesRenderer props={extendedProps} as="list" />; break;
+        case 'tablist': Renderer = <ChoicesRenderer props={extendedProps} as="tabs" />; break;
+        case 'timer': Renderer = <TimerRenderer props={extendedProps} />; break;
+        case 'progress': Renderer = <ProgressRenderer props={extendedProps} />; break;
+        case 'spinner': Renderer = <SpinnerRenderer props={extendedProps} />; break;
+        case 'link': Renderer = <LinkRenderer props={extendedProps} />; break;
+        case 'badge': Renderer = <BadgeRenderer props={extendedProps} />; break;
+        case 'shape': Renderer = <ShapeRenderer props={extendedProps} kind={String(control._ControlType ?? '')} />; break;
+        case 'piechart': Renderer = <ChartRenderer props={extendedProps} kind="pie" />; break;
+        case 'barchart': Renderer = <ChartRenderer props={extendedProps} kind="bar" />; break;
+        case 'linechart': Renderer = <ChartRenderer props={extendedProps} kind="line" />; break;
+        case 'legend': Renderer = <LegendRenderer props={extendedProps} />; break;
+        case 'richtext': Renderer = <RichTextRenderer props={extendedProps} />; break;
+        case 'audio': Renderer = <MediaRenderer props={extendedProps} />; break;
+        case 'video': Renderer = <MediaRenderer props={extendedProps} video />; break;
+        case 'nothing': return null;
+        case 'datatable': {
+            const columns: TableColumn[] = (control._Children ?? []).filter((c: any) => c.As === 'datatablecolumn').map((c: any) => {
+                const read = (raw: any, row?: any) => (typeof raw === 'string' ? evaluate(raw, undefined, own, row, scope) : raw);
+                return { name: c.ControlName, title: toDisplay(read(c.FieldDisplayName) ?? read(c.FieldName)), width: Number(read(c.Width)) || 130, order: Number(read(c.Order)) || 0, shown: c.Visible === undefined || read(c.Visible) !== false, cell: (row: any) => toDisplay(read(c.Text, row)) };
+            }).filter((c: any) => c.shown).sort((a: any, b: any) => a.order - b.order);
+            Renderer = <DataTableRenderer props={extendedProps} columns={columns} />;
+            break;
+        }
         case 'text':
             Renderer = <LabelRenderer props={extendedProps} />;
             break;
         case 'canvascomponent':
             Renderer = (
                 <div style={{ width: '100%', height: '100%', backgroundColor: extendedProps.Fill || 'transparent', position: 'relative', overflow: 'hidden' }}>
-                    {childrenNodes}
+                    {inside ? <ScopeContext.Provider value={inside}>{childrenNodes}</ScopeContext.Provider> : childrenNodes}
                 </div>
             );
             break;
@@ -315,6 +452,39 @@ const ControlMapper: React.FC<ControlMapperProps> = ({
         <PositionWrapper {...positionProps} isParentAutoLayout={isParentAutoLayout}>
             {Renderer}
         </PositionWrapper>
+    );
+};
+
+/** One row of a gallery: its controls are its own, and a flexible one is as high as what is in it. */
+const GalleryRow: React.FC<any> = ({ control, galleryKey, scope, item, index, parentProps, flexible, style, onClick, onClickCapture, ...rest }) => {
+    const { evaluate, store } = usePowerFx();
+    const prefix = `${galleryKey}#${index}/`;
+    const within = React.useMemo<Scope>(() => ({ prefix, gallery: galleryKey, row: item, outer: scope }), [prefix, galleryKey, item, scope]);
+    markRow(item, prefix);
+    // What was typed in this place belonged to the row that was here before.
+    const before = React.useRef(item);
+    if (before.current !== item) {
+        if (JSON.stringify(before.current) !== JSON.stringify(item)) for (const k of Object.keys(store.live)) if (k.startsWith(prefix)) delete store.live[k];
+        before.current = item;
+    }
+    const box = React.useRef<HTMLDivElement>(null);
+    const [high, setHigh] = React.useState<number | null>(null);
+    React.useLayoutEffect(() => {
+        if (!flexible || !box.current) return;
+        const bottom = Math.max(0, ...[...box.current.children].map(c => (c as HTMLElement).offsetTop + (c as HTMLElement).offsetHeight));
+        if (bottom && bottom !== high) setHigh(bottom);
+    });
+    const fill = control._TemplateFill ? evaluate(control._TemplateFill, parentProps, parentProps, item, within) : undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const parent = React.useMemo(() => parentProps, [JSON.stringify([parentProps.Width, parentProps.Height, parentProps.TemplateWidth, parentProps.TemplateHeight]), parentProps._Key, control, item, store, evaluate, rest.selectedControlName, parentProps.AllItems, parentProps.Items]);
+    return (
+        <ScopeContext.Provider value={within}>
+            <div ref={box} onClickCapture={onClickCapture} onClick={onClick} style={{ ...style, ...(high ? { height: high } : {}), ...(typeof fill === 'string' ? { backgroundColor: fill } : {}) }}>
+                {control._Children?.map((child: any, j: number) => (
+                    <ControlMapper key={child.ControlName || j} control={child} isParentAutoLayout={false} parentProps={parent} itemContext={item} {...rest} />
+                ))}
+            </div>
+        </ScopeContext.Provider>
     );
 };
 

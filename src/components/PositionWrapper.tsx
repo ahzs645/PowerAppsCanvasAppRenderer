@@ -23,6 +23,12 @@ interface PositionWrapperProps {
     focusRing?: string;
     /** The control has an OnSelect formula. */
     pressable?: boolean;
+    /** AlignInContainer, when it says something else than stretch. */
+    alignSelf?: React.CSSProperties['alignSelf'];
+    /** Told what size the control came out at, for formulas that read it. */
+    onSize?: (w: number, h: number) => void;
+    /** It opens something that is larger than itself. */
+    spills?: boolean;
     children: React.ReactNode;
 }
 
@@ -45,11 +51,16 @@ const PositionWrapper: React.FC<PositionWrapperProps> = ({
     tabIndex,
     focusRing,
     pressable,
+    alignSelf,
+    onSize,
+    spills,
     children
 }) => {
     const [isHovered, setIsHovered] = React.useState(false);
     const [focused, setFocused] = React.useState(false);
     const inspect = useInspect();
+    const box = React.useRef<HTMLDivElement>(null);
+    React.useLayoutEffect(() => { if (onSize && box.current) onSize(box.current.offsetWidth, box.current.offsetHeight); });
     const reachable = tabIndex !== undefined && tabIndex >= 0 && !inspect;
 
     // Simple conversion: if it's a number, add px. If it's a string (like a formula), we'll deal with it later.
@@ -62,9 +73,9 @@ const PositionWrapper: React.FC<PositionWrapperProps> = ({
         minWidth: typeof minWidth === 'number' ? `${minWidth}px` : minWidth,
         minHeight: typeof minHeight === 'number' ? `${minHeight}px` : minHeight,
         flex: isParentAutoLayout ? (fillPortions > 0 ? `${fillPortions} 1 0%` : (width === 'auto' && height === 'auto' ? 1 : 'none')) : undefined,
-        alignSelf: isParentAutoLayout ? 'stretch' : undefined,
+        alignSelf: isParentAutoLayout ? alignSelf ?? 'stretch' : undefined,
         boxSizing: 'border-box',
-        overflow: 'hidden',
+        overflow: spills ? 'visible' : 'hidden',
     };
 
     if (focused && focusRing) { style.outline = focusRing; style.outlineOffset = '-2px'; }
@@ -82,6 +93,7 @@ const PositionWrapper: React.FC<PositionWrapperProps> = ({
 
     return (
         <div
+            ref={box}
             style={style}
             data-control-name={name}
             data-on-select={pressable ? '' : undefined}

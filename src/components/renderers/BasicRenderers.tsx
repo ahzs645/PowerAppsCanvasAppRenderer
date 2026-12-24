@@ -174,6 +174,7 @@ import {
     ZoomOutRegular,
 } from '@fluentui/react-icons';
 import { ImageUpload } from './ImageUpload';
+import { safeHtml } from '../../utils/html';
 
 // Maps Power Apps `Icon.*` enum names (and common synonyms) to Fluent UI icons.
 // Keys are bare, lowercased names; the renderers also try the `icon.`-stripped
@@ -418,6 +419,10 @@ const ICON_MAP: Record<string, React.FC<any>> = {
     triangle: TriangleRegular,
 
     // --- Back-compat: prefixed keys used by existing code paths ---
+    waypoint: LocationRegular, emojismile: EmojiRegular, emojisad: EmojiRegular, emojifrown: EmojiRegular, emojineutral: EmojiRegular, textalignment: ListRegular, documentwithcontent: DocumentRegular,
+    toolswrench: WrenchRegular, photospictures: ImageMultipleRegular, levelslayersitems: AppsRegular, items: ListRegular, enhance: LightbulbRegular, newspaper: DocumentRegular, support: QuestionCircleRegular,
+    bug: BeakerRegular, printing3d: PrintRegular, shirt: PersonRegular, dockcheckproperties: ClipboardTaskRegular, checkboxchecked: CheckmarkRegular, opennewwindow: OpenRegular, chevronupcircle: ChevronUpRegular,
+    leave: SignOutRegular, hospital: BuildingRegular, publictransport: VehicleSubwayRegular, transportation: VehicleCarRegular, phonehangup: PhoneRegular, alignleft: ListRegular, log: NotepadRegular, journal: NotepadRegular, note: NotepadRegular, medical: AddRegular,
     'icon.chevronleft': ChevronLeftRegular,
     'icon.chevronright': ChevronRightRegular,
     'icon.chevrondown': ChevronDownRegular,
@@ -434,8 +439,21 @@ const ICON_MAP: Record<string, React.FC<any>> = {
     'icon.person': PersonRegular,
 };
 
+/** The names the Creator Kit uses are those of the older Fluent icons. */
+const OLDER: Record<string, string> = {
+    accept: 'check', homesolid: 'home', collapsemenu: 'hamburger', globalnavbutton: 'hamburger', clear: 'cancel', chromeclose: 'cancel', blocked: 'cancelbadge', refresh: 'reload', settings: 'settings', gear: 'settings', contact: 'person', people: 'people', group: 'people', teamslogo: 'people',
+    page: 'document', textdocument: 'document', pagelist: 'document', documentset: 'document', documentbulletlist: 'document', bulletedlist: 'items', bulletedlist2: 'items', list: 'items', gridviewmedium: 'items', tiles: 'items', info: 'information', infosolid: 'information', unknown: 'help', help: 'help', statuscirclequestionmark: 'help',
+    calendar: 'calendarblank', event: 'calendarblank', searchdata: 'search', view: 'view', redeye: 'view', more: 'items', morevertical: 'items', forward: 'nextarrow', back: 'backarrow', navigateback: 'backarrow', share: 'share', mail: 'mail', chat: 'message', comment: 'message', website: 'globe', world: 'globe', globe: 'globe', link: 'link',
+    warning: 'warning', completed: 'checkbadge', completedsolid: 'checkbadge', favoritestar: 'star', favoritestarfill: 'star', heart: 'heart', shop: 'shop', table: 'items', code: 'document', color: 'color', copyedit: 'copy', addtocalendar: 'calendarblank', paperclip: 'link', manufacture: 'settings', attach: 'link',
+};
+const iconOf = (name: unknown): React.FC<any> | undefined => { const n = String(name ?? '').toLowerCase().replace('icon.', ''); return ICON_MAP[n] ?? ICON_MAP[OLDER[n]]; };
+/** An icon by name, for the controls that hold names in their Items. */
+export const NamedIcon: React.FC<{ name: unknown; size?: number; color?: string }> = ({ name, size, color }) => { const Icon = iconOf(name) ?? StarRegular; return name ? <Icon style={{ fontSize: size, color, flex: '0 0 auto' }} aria-hidden /> : null; };
+
+export const hasIcon = (name: unknown): boolean => { const n = String(name ?? '').toLowerCase().replace('icon.', ''); return !n || /^(data:|blob:|https?:)/.test(n) || Boolean(iconOf(n)); };
+
 // Maps a Power Apps FontWeight enum string to a CSS weight.
-const fontWeightOf = (v: any): number => {
+export const fontWeightOf = (v: any): number => {
     const s = String(v || '').toLowerCase();
     if (s.includes('semibold')) return 600;
     if (s.includes('bold')) return 700;
@@ -444,13 +462,13 @@ const fontWeightOf = (v: any): number => {
 };
 
 // Resolves Align / VerticalAlign enum strings.
-const textAlignOf = (v: any): 'left' | 'center' | 'right' => {
+export const textAlignOf = (v: any): 'left' | 'center' | 'right' => {
     const s = String(v || '').toLowerCase();
     if (s.includes('center')) return 'center';
     if (s.includes('right')) return 'right';
     return 'left';
 };
-const vAlignOf = (v: any): 'flex-start' | 'center' | 'flex-end' => {
+export const vAlignOf = (v: any): 'flex-start' | 'center' | 'flex-end' => {
     const s = String(v || '').toLowerCase();
     if (s.includes('top') || s.includes('start')) return 'flex-start';
     if (s.includes('bottom') || s.includes('end')) return 'flex-end';
@@ -467,7 +485,7 @@ export const toDisplay = (v: any): string => {
 };
 
 /** DisplayMode arrives as Disabled or as DisplayMode.Disabled. */
-const isOff = (props: any) => /disabled|view/i.test(String(props.DisplayMode ?? ''));
+export const isOff = (props: any) => /disabled|view/i.test(String(props.DisplayMode ?? ''));
 
 /** Drop down and combo box: one list of the rows in Items. */
 const ChoiceRenderer: React.FC<{ props: any; combo?: boolean }> = ({ props, combo }) => {
@@ -559,8 +577,10 @@ export const LabelRenderer: React.FC<{ props: any }> = ({ props }) => {
                     textAlign: textAlign as any,
                     fontSize: `${fontSize}px`,
                     fontWeight: fontWeightOf(props.FontWeight || props.Weight),
-                    fontFamily: props.Font ? String(props.Font).replace(/^Font\./, '').replace(/'/g, '') : undefined,
+                    fontFamily: props.Font || undefined,
                     lineHeight: 1.25,
+                    // Text taller than its box runs over the padding before it is cut off.
+                    flexShrink: 0,
                     whiteSpace: wrap ? 'normal' : 'nowrap',
                     overflow: 'hidden',
                     textOverflow: wrap ? 'clip' : 'ellipsis',
@@ -595,11 +615,11 @@ export const ButtonRenderer: React.FC<{ props: any }> = ({ props }) => {
     else if (isHovered && props.HoverColor) effectiveColor = props.HoverColor;
 
 
-    const iconName = props.Icon?.toLowerCase();
-    const IconComponent = iconName ? (ICON_MAP[iconName] || ICON_MAP[iconName.replace('icon.', '')] || StarRegular) : null;
+    const iconName = typeof props.Icon === 'string' ? props.Icon.toLowerCase() : '';
+    const IconComponent = iconName ? (iconOf(iconName) || StarRegular) : null;
 
     const fontSize = (Number(props.FontSize ?? props.Size) || 14) * textScale;
-    const fontWeight = (props.Weight || props.FontWeight)?.toLowerCase().includes('bold') ? 'bold' : ((props.Weight || props.FontWeight)?.toLowerCase().includes('semibold') ? '600' : 'normal');
+    const fontWeight = fontWeightOf(props.Weight || props.FontWeight);
 
     // Appearance mapping
     const appStr = String(props.Appearance || '').toLowerCase();
@@ -642,12 +662,12 @@ export const ButtonRenderer: React.FC<{ props: any }> = ({ props }) => {
                 borderBottomLeftRadius: props.RadiusBottomLeft ? `${props.RadiusBottomLeft}px` : (props.BorderRadius ? `${props.BorderRadius}px` : undefined),
                 borderBottomRightRadius: props.RadiusBottomRight ? `${props.RadiusBottomRight}px` : (props.BorderRadius ? `${props.BorderRadius}px` : undefined),
                 display: 'flex',
-                alignItems: props.VerticalAlign?.toLowerCase().includes('bottom') ? 'flex-end' : (props.VerticalAlign?.toLowerCase().includes('top') ? 'flex-start' : 'center'),
-                justifyContent: props.Align?.toLowerCase().includes('right') ? 'flex-end' : (props.Align?.toLowerCase().includes('left') ? 'flex-start' : 'center'),
+                alignItems: String(props.VerticalAlign ?? '').toLowerCase().includes('bottom') ? 'flex-end' : (String(props.VerticalAlign ?? '').toLowerCase().includes('top') ? 'flex-start' : 'center'),
+                justifyContent: String(props.Align ?? '').toLowerCase().includes('right') ? 'flex-end' : (String(props.Align ?? '').toLowerCase().includes('left') ? 'flex-start' : 'center'),
                 paddingRight: props.PaddingRight ? `${props.PaddingRight}px` : undefined,
             }}
         >
-            {props.Text ?? 'Button'}
+            {props.Text == null ? (props._Packaged ? '' : 'Button') : toDisplay(props.Text)}
         </FluentButton>
     );
 };
@@ -698,7 +718,7 @@ export const RectangleRenderer: React.FC<{ props: any }> = ({ props }) => (
     <div
         onClick={() => {
             if (props.OnSelect && props._onAction) {
-                props._onAction(props.OnSelect);
+                props._onAction(props.OnSelect, props._itemContext, props);
             }
         }}
         style={{
@@ -733,19 +753,20 @@ export const GroupContainerRenderer: React.FC<{ props: any; children?: React.Rea
 
             // Layout properties
             boxShadow: props.DropShadow,
-            overflowY: props.LayoutOverflowY === 'Scroll' ? 'auto' : (props.LayoutOverflowY === 'Hidden' ? 'hidden' : 'visible'),
+            overflowY: /scroll/i.test(`${props.LayoutOverflowY ?? ''} ${props.LayoutOverflowX ?? ''}`) ? 'auto' : (/hid/i.test(String(props.LayoutOverflowY ?? '')) ? 'hidden' : 'visible'),
 
             // Flex properties for children
             display: props.Variant === 'AutoLayout' ? 'flex' : 'block',
-            flexDirection: (props.LayoutDirection?.toLowerCase().includes('vertical') ? 'column' : 'row') as any,
-            alignItems: (props.LayoutAlignItems?.toLowerCase().includes('center') ? 'center' :
-                (props.LayoutAlignItems?.toLowerCase().includes('stretch') ? 'stretch' :
-                    (props.LayoutAlignItems?.toLowerCase().includes('start') ? 'flex-start' :
-                        (props.LayoutAlignItems?.toLowerCase().includes('end') ? 'flex-end' : undefined)))) as any,
-            justifyContent: (props.LayoutJustifyContent?.toLowerCase().includes('center') ? 'center' :
-                (props.LayoutJustifyContent?.toLowerCase().includes('start') ? 'flex-start' :
-                    (props.LayoutJustifyContent?.toLowerCase().includes('end') ? 'flex-end' :
-                        (props.LayoutJustifyContent?.toLowerCase().includes('spacebetween') ? 'space-between' : undefined)))) as any,
+            flexDirection: (String(props.LayoutDirection ?? '').toLowerCase().includes('vertical') ? 'column' : 'row') as any,
+            alignItems: (String(props.LayoutAlignItems ?? '').toLowerCase().includes('center') ? 'center' :
+                (String(props.LayoutAlignItems ?? '').toLowerCase().includes('stretch') ? 'stretch' :
+                    (String(props.LayoutAlignItems ?? '').toLowerCase().includes('start') ? 'flex-start' :
+                        (String(props.LayoutAlignItems ?? '').toLowerCase().includes('end') ? 'flex-end' : undefined)))) as any,
+            justifyContent: (String(props.LayoutJustifyContent ?? '').toLowerCase().includes('center') ? 'center' :
+                (String(props.LayoutJustifyContent ?? '').toLowerCase().includes('start') ? 'flex-start' :
+                    (String(props.LayoutJustifyContent ?? '').toLowerCase().includes('end') ? 'flex-end' :
+                        (String(props.LayoutJustifyContent ?? '').toLowerCase().includes('spacebetween') ? 'space-between' : undefined)))) as any,
+            boxSizing: 'border-box',
             gap: props.LayoutGap ? (typeof props.LayoutGap === 'number' ? `${props.LayoutGap}px` : props.LayoutGap) : undefined,
 
             paddingTop: props.PaddingTop ? `${props.PaddingTop}px` : undefined,
@@ -753,7 +774,7 @@ export const GroupContainerRenderer: React.FC<{ props: any; children?: React.Rea
             paddingBottom: props.PaddingBottom ? `${props.PaddingBottom}px` : undefined,
             paddingLeft: props.PaddingLeft ? `${props.PaddingLeft}px` : undefined,
             flexWrap: props.LayoutWrap ? 'wrap' : 'nowrap',
-            overflow: props.LayoutOverflowY === 'Scroll' ? 'auto' : 'hidden', // Default to hidden for containers
+            overflow: /scroll/i.test(`${props.LayoutOverflowY ?? ''} ${props.LayoutOverflowX ?? ''}`) ? 'auto' : 'hidden', // Default to hidden for containers
         }}>
             {children}
         </div>
@@ -765,15 +786,15 @@ export const ScreenRenderer: React.FC<{ props: any; children?: React.ReactNode }
         width: '100%',
         height: '100%',
         backgroundColor: props.Fill || 'white',
-        backgroundImage: props.BackgroundImage ? `url(${props.BackgroundImage})` : undefined,
-        backgroundSize: props.ImagePosition === 'Fill' ? 'cover' : (props.ImagePosition === 'Fit' ? 'contain' : 'auto'),
+        backgroundImage: props.BackgroundImage ? `url("${String(props.BackgroundImage).replace(/["\\]/g, encodeURIComponent)}")` : undefined,
+        backgroundSize: /fill$/i.test(String(props.ImagePosition ?? '')) ? 'cover' : /fit$/i.test(String(props.ImagePosition ?? '')) ? 'contain' : /stretch/i.test(String(props.ImagePosition ?? '')) ? '100% 100%' : 'auto',
         backgroundRepeat: 'no-repeat',
         backgroundPosition: 'center',
         overflow: 'hidden',
     }}
         onClick={() => {
             if (props.OnSelect && props._onAction) {
-                props._onAction(props.OnSelect);
+                props._onAction(props.OnSelect, props._itemContext, props);
             }
         }}
     >
@@ -840,7 +861,7 @@ export const DatePickerRenderer: React.FC<{ props: any }> = ({ props }) => {
 
 export const IconRenderer: React.FC<{ props: any }> = ({ props }) => {
     const iconName = String(props.Icon || '').toLowerCase();
-    const IconComponent = ICON_MAP[iconName] || ICON_MAP[iconName.replace('icon.', '')] || StarRegular; // Default to star if unknown
+    const IconComponent = iconOf(iconName) || StarRegular; // Default to star if unknown
 
     return (
         <div
@@ -850,6 +871,9 @@ export const IconRenderer: React.FC<{ props: any }> = ({ props }) => {
             title={props.Tooltip}
             style={{
                 color: props.IconColor || props.Color || 'inherit',
+                backgroundColor: props.Fill || undefined,
+                boxSizing: 'border-box',
+                padding: [props.PaddingTop, props.PaddingRight, props.PaddingBottom, props.PaddingLeft].map(v => `${Number(v) || 0}px`).join(' '),
                 width: '100%',
                 height: '100%',
                 display: 'flex',
@@ -864,18 +888,21 @@ export const IconRenderer: React.FC<{ props: any }> = ({ props }) => {
 };
 
 export const ToggleRenderer: React.FC<{ props: any }> = ({ props }) => {
-    const [checked, setChecked] = React.useState(Boolean(props.Checked || props.Default));
-    React.useEffect(() => { setChecked(Boolean(props.Checked || props.Default)); }, [props.Checked, props.Default]);
+    const [checked, setChecked] = React.useState(Boolean(props.Checked ?? props.Default));
+    React.useEffect(() => { setChecked(Boolean(props.Checked ?? props.Default)); }, [props.Checked, props.Default, props._resets]);
     const onColor = props.TrueFill || 'rgba(0, 115, 234, 1)';
     return (
         <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center' }}>
             <div
+                role="switch" aria-checked={checked} aria-label={typeof props.AccessibleLabel === 'string' ? props.AccessibleLabel : undefined}
                 onClick={() => {
+                    if (isOff(props)) return;
                     const next = !checked;
                     setChecked(next);
                     props._setLive?.({ Value: next }, true);
                     const action = next ? props.OnCheck : props.OnUncheck;
-                    if (action && props._onAction) props._onAction(action, props._itemContext, { ...props, Value: next });
+                    const formulas = [action, props.OnChange, props.OnSelect].filter(Boolean);
+                    if (formulas.length && props._onAction) formulas.forEach(f => props._onAction(f, props._itemContext, { ...props, Value: next }));
                     else props._setLive?.({ Value: next });
                 }}
                 style={{
@@ -915,7 +942,7 @@ export const ImageRenderer: React.FC<{
     }
 
     // Simple cleanup for the complex formula string provided by user
-    if (typeof src === 'string' && src.includes('data:image')) {
+    if (typeof src === 'string' && src.includes('data:image') && !src.trimStart().startsWith('data:')) {
         // If it starts with data: but has trailing quotes or junk from a raw formula pick, clean it.
         // However, we should be careful NOT to truncate if it's a valid complex URI.
         const start = src.indexOf('data:image');
@@ -934,8 +961,11 @@ export const ImageRenderer: React.FC<{
     // If no source and we have appId, show upload dropbox
     // But ONLY if it's not a formula result (like raw SVG content)
     const isSvgContent = typeof src === 'string' && src.trim().startsWith('<svg');
-    const isFormula = typeof src === 'string' && (src.includes('&') || src.includes('('));
-    const isDataUri = typeof src === 'string' && src.startsWith('data:');
+    const isFormula = typeof src === 'string' && (src.includes('&') || src.includes('(')) && !/^\s*(https?|blob|data):/i.test(src);
+    const isDataUri = typeof src === 'string' && src.trimStart().startsWith('data:');
+    // Nothing to show is an empty box, as in Power Apps, not a broken picture.
+    React.useEffect(() => { setHasError(false); }, [src]);
+    const empty = src == null || src === '';
 
     if ((!src || src === imageName) && !isSvgContent && appId) {
         return (
@@ -954,7 +984,7 @@ export const ImageRenderer: React.FC<{
         return (
             <div
                 onClick={() => {
-                    if (props.OnSelect && props._onAction) props._onAction(props.OnSelect);
+                    if (props.OnSelect && props._onAction) props._onAction(props.OnSelect, props._itemContext, props);
                 }}
                 style={{
                     width: '100%',
@@ -971,7 +1001,7 @@ export const ImageRenderer: React.FC<{
                     cursor: props.OnSelect ? 'pointer' : 'default',
                     overflow: 'hidden'
                 }}
-                dangerouslySetInnerHTML={{ __html: src }}
+                dangerouslySetInnerHTML={{ __html: safeHtml(src) }}
             />
         );
     }
@@ -984,7 +1014,8 @@ export const ImageRenderer: React.FC<{
         );
     }
 
-    if (hasError) {
+    if (hasError || empty) {
+        if (empty) return <div style={{ width: '100%', height: '100%', backgroundColor: props.Fill || 'transparent', cursor: props.OnSelect ? 'pointer' : 'default' }} onClick={() => { if (props.OnSelect && props._onAction) props._onAction(props.OnSelect, props._itemContext, props); }} />;
         return (
             <div style={{
                 width: '100%',
@@ -1018,12 +1049,13 @@ export const ImageRenderer: React.FC<{
             onMouseDown={() => !isDisabled && setIsPressed(true)}
             onMouseUp={() => setIsPressed(false)}
             onClick={() => {
-                if (props.OnSelect && props._onAction && !isDisabled) props._onAction(props.OnSelect);
+                if (props.OnSelect && props._onAction && !isDisabled) props._onAction(props.OnSelect, props._itemContext, props);
             }}
             style={{
                 width: '100%',
                 height: '100%',
-                objectFit: 'contain',
+                objectFit: /fill$/i.test(String(props.ImagePosition ?? '')) ? 'cover' : /stretch/i.test(String(props.ImagePosition ?? '')) ? 'fill' : /center/i.test(String(props.ImagePosition ?? '')) ? 'none' : 'contain',
+                transform: props.ImageRotation && /rotate(\d+)/i.test(String(props.ImageRotation)) ? `rotate(${/rotate(\d+)/i.exec(String(props.ImageRotation))![1]}deg)` : undefined,
                 backgroundColor: effectiveFill,
                 paddingTop: props.PaddingTop ? `${props.PaddingTop}px` : undefined,
                 paddingRight: props.PaddingRight ? `${props.PaddingRight}px` : undefined,
@@ -1046,16 +1078,13 @@ export const ImageRenderer: React.FC<{
 
 
 
-// Basic Container logic for Forms and Cards
+/** A form: its cards follow each other in rows, as many side by side as fit. */
 export const FormRenderer: React.FC<{ props: any; children?: React.ReactNode }> = ({ props, children }) => (
     <div style={{
-        width: '100%',
-        height: '100%',
+        width: '100%', height: '100%', boxSizing: 'border-box', overflow: 'auto',
+        display: 'flex', flexWrap: 'wrap', alignContent: 'flex-start',
         backgroundColor: props.Fill || 'transparent',
         border: (props.BorderThickness > 0 && props.BorderColor) ? `${props.BorderThickness}px solid ${props.BorderColor}` : 'none',
-        padding: 10,
-        boxSizing: 'border-box',
-        overflow: 'auto'
     }}>
         {children}
     </div>
@@ -1063,59 +1092,11 @@ export const FormRenderer: React.FC<{ props: any; children?: React.ReactNode }> 
 
 export const TypedDataCardRenderer: React.FC<{ props: any; children?: React.ReactNode }> = ({ props, children }) => (
     <div style={{
-        width: '100%',
-        height: '100%',
+        width: '100%', height: '100%', boxSizing: 'border-box', position: 'relative',
         backgroundColor: props.Fill || 'transparent',
-        border: (props.BorderThickness > 0 && props.BorderColor) ? `${props.BorderThickness}px solid ${props.BorderColor}` : '1px dashed #eee',
-        padding: 5,
-        boxSizing: 'border-box',
-        marginBottom: 5
+        border: (props.BorderThickness > 0 && props.BorderColor) ? `${props.BorderThickness}px solid ${props.BorderColor}` : undefined,
     }}>
-        <strong style={{ fontSize: 10, color: '#666' }}>{props.DisplayName || props.DataField}</strong>
+        {!React.Children.count(children) && <strong style={{ fontSize: 10, color: '#666' }}>{toDisplay(props.DisplayName || props.DataField)}</strong>}
         {children}
     </div>
 );
-
-// Minimal Gallery support: Renders the template once (or multiple times if we had real data binding)
-export const GalleryRenderer: React.FC<{ props: any; children?: React.ReactNode }> = ({ props, children }) => {
-    // Gallery has _Children which usually represent the template
-    // It also has 'TemplateSize' (height of item)
-    // We can simulate a few items.
-
-    // We need to render the children for each item. 
-    // BUT, ControlMapper is recursive. 
-    // Here we need to manually map children but adjust their Y position?
-    // Actually, normally the children are relative to the Template item.
-    // Our PositionWrapper handles absolute positioning.
-
-    // NOTE: This file doesn't have access to ControlMapper directly to recurse easily 
-    // unless we pass a render function or import it (circular dependency risk).
-    // For simplicity in BasicRenderers, let's just render a "Gallery Placeholder" container 
-    // and let the Parent (ControlMapper) handle the children recursion IF the structure allows.
-    // BUT, the structure is: Gallery -> Children (Template components).
-    // If ControlMapper iterates Gallery._Children, it will render them once at their defined X/Y.
-    // That renders the "Template". 
-    // So usually observing the YAML, the Gallery children are just the controls in the first item.
-    // We should probably just let ControlMapper render the children as usual, and wrap them in a container 
-    // that represents the "Content" of the gallery. 
-    // However, if we want to show multiple items, we need to clone the children.
-
-    // For this previewer, showing just the Template (First Item) is often enough to debug layout.
-    // So we treat Gallery as a Container.
-
-    return (
-        <div style={{
-            width: '100%',
-            height: '100%',
-            overflowY: 'auto',
-            backgroundColor: props.Fill || 'transparent',
-            border: (props.BorderThickness > 0 && props.BorderColor) ? `${props.BorderThickness}px solid ${props.BorderColor}` : 'none'
-        }}>
-            {children}
-            {/* Visual cue that it is a gallery */}
-            <div style={{ padding: 4, position: 'absolute', right: 0, top: 0, background: 'rgba(0,0,0,0.1)', fontSize: 10, pointerEvents: 'none' }}>
-                Gallery
-            </div>
-        </div>
-    );
-};

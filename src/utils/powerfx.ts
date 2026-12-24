@@ -13,6 +13,9 @@
  *   number | string | boolean | null (Blank) | Record (plain object) | Table (array of Records)
  */
 
+import { fade, namedColor } from './colors';
+import { dateText, numberText, isoWeek, MONTH_NAMES, WEEKDAY_NAMES } from './fxText';
+
 // ----------------------------------------------------------------------------
 // Tokenizer
 // ----------------------------------------------------------------------------
@@ -22,7 +25,7 @@ interface Tok { type: TokType; value: string; }
 
 const OPS3 = ['<=>']; // none, placeholder
 const OPS2 = ['&&', '||', '<=', '>=', '<>'];
-const OPS1 = ['+', '-', '*', '/', '&', '=', '<', '>', '(', ')', '{', '}', '[', ']', ',', '.', ';', '!', '%'];
+const OPS1 = ['+', '-', '*', '/', '&', '=', '<', '>', '(', ')', '{', '}', '[', ']', ',', '.', ';', '!', '%', ':'];
 
 const isIdStart = (c: string) => /[A-Za-z_]/.test(c) || c.charCodeAt(0) > 127;
 const isIdPart = (c: string) => /[A-Za-z0-9_]/.test(c) || c.charCodeAt(0) > 127;
@@ -41,6 +44,9 @@ function tokenize(src: string): Tok[] {
     // [@Name] names something outside the row scope; it is read as the plain name
     if (c === '[' && src[i + 1] === '@') {
       const end = src.indexOf(']', i);
+      // Orders[@ID] is a field of the row of Orders that is being looked at
+      const before = toks[toks.length - 1];
+      if (end > 0 && before && (before.type === 'id' || before.type === 'qid') && /[\w']/.test(src[i - 1] ?? '')) toks.push({ type: 'op', value: '.@' });
       if (end > 0) { toks.push({ type: 'qid', value: src.slice(i + 2, end).trim().replace(/^'|'$/g, '') }); i = end + 1; continue; }
     }
     // interpolated string $"..."
@@ -131,6 +137,7 @@ type Node =
   | { k: 'table'; items: Node[] } // [1, 2, 3]
   | { k: 'unary'; op: string; e: Node }
   | { k: 'binary'; op: string; l: Node; r: Node }
+  | { k: 'at'; table: string; field: string }
   | { k: 'seq'; items: Node[] };
 
 // ----------------------------------------------------------------------------
@@ -152,7 +159,7 @@ class Parser {
   // sequence of statements separated by ';'
   parseSequence(): Node {
     const items: Node[] = [this.parseExpr()];
-    while (this.isOp(';')) { this.next(); if (this.peek().type === 'eof' || this.isOp(')') || this.isOp(',')) break; items.push(this.parseExpr()); }
+    while (this.isOp(';')) { this.next(); while (this.eatOp(';')); if (this.peek().type === 'eof' || this.isOp(')') || this.isOp(',') || this.isOp('}')) break; items.push(this.parseExpr()); }
     return items.length === 1 ? items[0] : { k: 'seq', items };
   }
 
@@ -197,13 +204,16 @@ class Parser {
   }
   parseUnary(): Node {
     if (this.isOp('-')) { this.next(); return { k: 'unary', op: '-', e: this.parseUnary() }; }
-    if (this.isOp('!') || this.isId('Not')) { /* Not handled as func too */ }
+    if (this.isOp('+')) { this.next(); return this.parseUnary(); }
+    if (this.isId('Not') && !(this.peek(1).type === 'op' && this.peek(1).value === '(')) { this.next(); return { k: 'unary', op: '!', e: this.parseUnary() }; }
     if (this.isOp('!')) { this.next(); return { k: 'unary', op: '!', e: this.parseUnary() }; }
     return this.parsePostfix();
   }
   parsePostfix(): Node {
     let e = this.parsePrimary();
     for (;;) {
+      if (this.eatOp('%')) { e = { k: 'binary', op: '/', l: e, r: { k: 'num', v: 100 } }; continue; }
+      if (e.k === 'id' && this.eatOp('.@')) { e = { k: 'at', table: e.v, field: this.next().value }; continue; }
       if (this.isOp('.')) {
         this.next();
         const t = this.peek();
@@ -288,6 +298,31 @@ class Parser {
   }
 }
 
+/** App.Formulas: `Name = formula;` and `Name(a: Number): Number = formula;`. */
+export function parseFormulas(src: string): { formulas: Record<string, Node>; functions: Record<string, { params: string[]; body: Node }> } {
+  const formulas: Record<string, Node> = {}, functions: Record<string, { params: string[]; body: Node }> = {};
+  const p = new Parser(tokenize(src.trim().replace(/^=/, '')));
+  while (p.peek().type !== 'eof') {
+    if (p.eatOp(';')) continue;
+    const t = p.next();
+    if (t.type !== 'id' && t.type !== 'qid') continue;
+    let params: string[] | null = null;
+    if (p.eatOp('(')) {
+      params = [];
+      while (!p.isOp(')') && p.peek().type !== 'eof') { const a = p.next(); if (a.type === 'id' || a.type === 'qid') params.push(a.value); while (!p.isOp(',') && !p.isOp(')') && p.peek().type !== 'eof') p.next(); p.eatOp(','); }
+      p.eatOp(')');
+    }
+    while (p.isOp(':') || (p.peek().type === 'id' && !p.isOp('='))) p.next(); // the type of what it gives
+    if (!p.eatOp('=') && !p.isOp('{')) continue;
+    let body: Node;
+    const second = p.peek(2);
+    if (params && p.isOp('{') && !(second?.type === 'op' && second.value === ':')) { p.next(); body = p.parseSequence(); p.eatOp('}'); }
+    else body = p.parseExpr();
+    if (params) functions[t.value] = { params, body }; else formulas[t.value] = body;
+  }
+  return { formulas, functions };
+}
+
 const astCache = new Map<string, Node>();
 export function parseFormula(src: string): Node {
   let s = src.trim();
@@ -351,6 +386,36 @@ export interface Connector {
   ops: Record<string, ConnectorOp>;
 }
 
+/**
+ * A row of a gallery or an instance of a component. The controls in it are
+ * registered under `prefix`, because every row and instance has its own.
+ */
+export interface Scope {
+  prefix: string;
+  /** Names that mean something only in here: a component's own name. */
+  binds?: Record<string, any>;
+  /** A component whose variables are its own. */
+  own?: boolean;
+  /** In a gallery: the gallery's key and this row. */
+  gallery?: string;
+  row?: any;
+  outer?: Scope;
+}
+
+export interface FormEntry {
+  source: string | null;
+  item: any;
+  onSuccess?: string;
+  onFailure?: string;
+  onReset?: string;
+  scope?: Scope;
+  cards: Record<string, { field: string; title: string; update?: string; required: boolean; scope?: Scope; self: any; item: any; inside: string[] }>;
+}
+
+/** Which row's controls belong to a row that a gallery drew: Gallery1.Selected.Label1.Text. */
+const drawnRows = new WeakMap<object, string>();
+export const markRow = (row: any, prefix: string): void => { if (row && typeof row === 'object') drawnRows.set(row, prefix); };
+
 export interface Store {
   vars: Record<string, any>;       // Set variables + collections (arrays)
   controls: Record<string, any>;   // registered control evaluated props
@@ -362,9 +427,24 @@ export interface Store {
   resets: Record<string, number>;  // how often Reset() was called on a control
   declared: Set<string>;           // names some formula of the app sets: blank until then, and never an enum
   params: Record<string, string>;  // Param(): the names and values in the app's own link
+  /** Apps from before 2022: [{ A: 1 }] has a Value column that holds the record. */
+  wrapRecords?: boolean;
+  /** What a control that is not on the screen holds, by its formulas. */
+  undrawn?: (name: string) => any;
+  names: Set<string>;              // the names of all the app's controls and tables
   wanted: Set<string>;             // names a formula looked for among the controls
   unhandled: FxError[];            // errors no IfError or IsError has looked at yet
   refused: { source: string; write: WriteKind; at: string }[]; // writes a data source turned down
+  /** Where a control sits, so its formula can run when another formula selects it. */
+  places: Record<string, { scope?: Scope; parent?: any; item?: any }>;
+  /** Forms on the screen, with their cards. */
+  forms: Record<string, FormEntry>;
+  media: Record<string, string>;   // pictures by name
+  screens: Record<string, any>;    // screens by name
+  formulas: Record<string, Node>;  // App.Formulas
+  functions: Record<string, { params: string[]; body: Node }>;
+  busy: Set<string>;               // named formulas being worked out
+  saved: string;                   // what SaveData() puts before a name, so apps do not read each other's
   problems: Map<string, number>;   // what the renderer could not do for this app, and how often it came up
 }
 
@@ -382,6 +462,7 @@ export function createStore(): Store {
   return {
     vars: {}, controls: {}, onSelects: {}, dataSources: {}, connectors: {}, outbox: [],
     live: {}, resets: {}, declared: new Set(), params: {}, wanted: new Set(), unhandled: [], refused: [], problems: new Map(),
+    names: new Set(), places: {}, forms: {}, media: {}, screens: {}, formulas: {}, functions: {}, busy: new Set(), saved: 'canvas-player:',
   };
 }
 
@@ -390,7 +471,9 @@ export function noteProblem(store: Store, text: string): void {
   store.problems.set(text, (store.problems.get(text) ?? 0) + 1);
 }
 
-interface Frame { fields?: Record<string, any>; binds?: Record<string, any>; }
+interface Frame { fields?: Record<string, any>; binds?: Record<string, any>; row?: any; from?: string; }
+interface Named { alias?: string; from?: string; }
+const named = (a: { node: Node; alias?: string }): Named => ({ alias: a.alias, from: a.node.k === 'id' ? a.node.v : undefined });
 
 const isRecord = (v: any) => v != null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date) && !isError(v);
 const isTable = (v: any) => Array.isArray(v);
@@ -407,6 +490,7 @@ function asNum(v: any): number {
   if (typeof v === 'number') return v;
   if (typeof v === 'boolean') return v ? 1 : 0;
   if (v == null) return 0;
+  if (v instanceof Date) return v.getTime();
   const n = parseFloat(String(v));
   return isNaN(n) ? 0 : n;
 }
@@ -421,22 +505,16 @@ function fmtNum(n: number): string {
   return String(n);
 }
 
-function pad(n: number, w = 2): string { return String(n).padStart(w, '0'); }
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
 function textFn(value: any, format?: string): string {
   if (value == null) return '';
-  if (value instanceof Date && format) {
-    const f = format.toLowerCase();
-    return f
-      .replace(/yyyy/g, String(value.getFullYear()))
-      .replace(/mmm/g, MONTHS[value.getMonth()])
-      .replace(/mm/g, pad(value.getMonth() + 1))
-      .replace(/dd/g, pad(value.getDate()))
-      .replace(/\bd\b/g, String(value.getDate()));
+  if (value instanceof Date && format) return dateText(value, format);
+  if (typeof value === 'number') return format && /[#0]/.test(format) ? numberText(value, format) : fmtNum(value);
+  // A date that came as text is formatted as a date, and a number as a number.
+  if (typeof value === 'string' && format && value.trim()) {
+    if (/[#0]/.test(format) && !isNaN(Number(value))) return numberText(Number(value), format);
+    if (/^\d{4}-\d\d-\d\d/.test(value) && /[ymdhs]/i.test(format)) { const d = toDate(value); if (d) return dateText(d, format); }
   }
-  if (typeof value === 'number') return fmtNum(value);
-  return String(value);
+  return stringify(value);
 }
 
 export class Evaluator {
@@ -444,6 +522,7 @@ export class Evaluator {
   host: Host;
   stack: Frame[] = [];
   root: Record<string, any>;
+  scope?: Scope;
   /**
    * Above 0 inside IfError / IsError / IsBlankOrError. Only there do Value("x"),
    * 1 / 0 and the like give an error value. Elsewhere they give 0 or blank, so a
@@ -451,10 +530,26 @@ export class Evaluator {
    */
   strict = 0;
 
-  constructor(store: Store, host: Host, root: Record<string, any> = {}) {
+  constructor(store: Store, host: Host, root: Record<string, any> = {}, scope?: Scope) {
     this.store = store;
     this.host = host;
     this.root = root;
+    this.scope = scope;
+  }
+
+  /** The name a variable set here is kept under: a component's variables are its own. */
+  varKey(name: string): string { for (let s = this.scope; s; s = s.outer) if (s.own) return s.prefix + name; return name; }
+
+  /** The name a control is registered under, looking from the inside out. */
+  controlKey(name: string): string | null {
+    for (let s = this.scope; s; s = s.outer) if (Object.prototype.hasOwnProperty.call(this.store.controls, s.prefix + name)) return s.prefix + name;
+    return Object.prototype.hasOwnProperty.call(this.store.controls, name) ? name : null;
+  }
+
+  readControl(key: string): any {
+    this.store.wanted.add(key);
+    const live = this.store.live[key];
+    return live ? { ...this.store.controls[key], ...live } : this.store.controls[key];
   }
 
   resolve(name: string): any {
@@ -462,9 +557,19 @@ export class Evaluator {
       const f = this.stack[i];
       if (f.binds && Object.prototype.hasOwnProperty.call(f.binds, name)) return f.binds[name];
       if (f.fields && Object.prototype.hasOwnProperty.call(f.fields, name)) return f.fields[name];
+      if (name === 'ThisRecord' && 'row' in f) return f.row;
+      const drawn = isRecord(f.row) ? drawnRows.get(f.row) : undefined; // ForAll(Gallery1.AllItems, Label1.Text)
+      if (drawn && Object.prototype.hasOwnProperty.call(this.store.controls, drawn + name)) return this.readControl(drawn + name);
     }
     if (Object.prototype.hasOwnProperty.call(this.root, name)) return this.root[name];
-    if (Object.prototype.hasOwnProperty.call(this.store.vars, name)) return this.store.vars[name];
+    for (let s = this.scope; s; s = s.outer) {
+      if (s.binds && Object.prototype.hasOwnProperty.call(s.binds, name)) return s.binds[name];
+      if (s.own && Object.prototype.hasOwnProperty.call(this.store.vars, s.prefix + name)) return this.store.vars[s.prefix + name];
+      if (Object.prototype.hasOwnProperty.call(this.store.controls, s.prefix + name)) return this.readControl(s.prefix + name);
+    }
+    let apart = false; // in a component that keeps to itself
+    for (let s = this.scope; s; s = s.outer) if (s.own) apart = true;
+    if (!apart && Object.prototype.hasOwnProperty.call(this.store.vars, name)) return this.store.vars[name];
     if (Object.prototype.hasOwnProperty.call(this.store.controls, name)) {
       this.store.wanted.add(name);
       const live = this.store.live[name];
@@ -472,7 +577,18 @@ export class Evaluator {
     }
     // A bound data source resolves to its (live) rows so Filter/LookUp/etc. work.
     if (Object.prototype.hasOwnProperty.call(this.store.dataSources, name)) return this.store.dataSources[name].rows;
+    if (Object.prototype.hasOwnProperty.call(this.store.screens, name)) return this.store.screens[name];
+    if (Object.prototype.hasOwnProperty.call(this.store.formulas, name)) {
+      if (this.store.busy.has(name)) return null;
+      this.store.busy.add(name);
+      try { return new Evaluator(this.store, this.host, { User: this.root.User }).eval(this.store.formulas[name]); } finally { this.store.busy.delete(name); }
+    }
+    if (Object.prototype.hasOwnProperty.call(this.store.media, name)) return this.store.media[name];
     if (this.store.declared.has(name)) return null;
+    const undrawn = this.store.names.has(name) ? this.store.undrawn?.(name) : null;
+    if (undrawn) { this.store.wanted.add(name); return undrawn; }
+    if (Object.prototype.hasOwnProperty.call(SIGNALS, name)) return SIGNALS[name];
+    for (let s = this.scope; s; s = s.outer) this.store.wanted.add(s.prefix + name);
     this.store.wanted.add(name); // perhaps a control that is not drawn yet
     return UNDEFINED;
   }
@@ -506,8 +622,8 @@ export class Evaluator {
   /** The name of the control a formula points at: Reset(TextInput1), Select(Parent). */
   controlName(node: Node | undefined): string | null {
     if (node?.k !== 'id') return null;
-    if (node.v === 'Parent' || node.v === 'Self') return this.root[node.v]?.ControlName ?? null;
-    return node.v;
+    if (node.v === 'Parent' || node.v === 'Self') return this.root[node.v]?._Key ?? this.root[node.v]?.ControlName ?? null;
+    return this.controlKey(node.v) ?? node.v;
   }
 
   /**
@@ -522,8 +638,9 @@ export class Evaluator {
     if (name != null) {
       const ds = this.store.dataSources[name];
       if (ds) return { arr: ds.rows, ds, put: rows => { ds.rows = rows; } };
-      if (!isTable(this.store.vars[name])) this.store.vars[name] = [];
-      return { arr: this.store.vars[name], put: rows => { this.store.vars[name] = rows; } };
+      const key = this.varKey(name) in this.store.vars || !isTable(this.store.vars[name]) ? this.varKey(name) : name;
+      if (!isTable(this.store.vars[key])) this.store.vars[key] = [];
+      return { arr: this.store.vars[key], put: rows => { this.store.vars[key] = rows; } };
     }
     const v = this.eval(node);
     return { arr: isTable(v) ? v : [], put: () => {} };
@@ -542,18 +659,25 @@ export class Evaluator {
       case 'istr': return this.evalInterp(node.v);
       case 'id': {
         const v = this.resolve(node.v);
-        return v === UNDEFINED ? null : v;
+        return v === UNDEFINED ? bareValue(node.v) : v;
       }
       case 'record': {
         const o: Record<string, any> = {};
         for (const f of node.fields) o[f.key] = this.eval(f.value);
         return o;
       }
-      case 'table': return node.items.map(item => { const v = this.eval(item); return isRecord(v) ? v : { Value: v }; });
+      case 'table': return node.items.map(item => { const v = this.eval(item); return isRecord(v) && !this.store.wrapRecords ? v : { Value: v }; });
       case 'unary': {
         if (node.op === '-') { const v = this.eval(node.e); return isError(v) ? v : -asNum(v); }
         if (node.op === '!') return !truthy(this.eval(node.e));
         return null;
+      }
+      case 'at': {
+        const has = (f: Frame) => f.fields && Object.prototype.hasOwnProperty.call(f.fields, node.field);
+        const frame = [...this.stack].reverse().find(f => f.from === node.table && has(f)) ?? [...this.stack].reverse().find(has);
+        if (frame) return frame.fields![node.field];
+        const obj = this.resolve(node.table);
+        return isRecord(obj) ? obj[node.field] ?? null : null;
       }
       case 'member': return this.evalMember(node);
       case 'binary': return this.evalBinary(node);
@@ -572,9 +696,16 @@ export class Evaluator {
    */
   evalMethodCall(node: Node & { k: 'mcall' }): any {
     const nsPath = this.enumPath(node.obj); // e.g. "Office365Users"
+    if (nsPath === 'Calendar') {
+      const short = /short$/i.test(node.name);
+      if (/^months/i.test(node.name)) return MONTH_NAMES.map(m => ({ Value: short ? m.slice(0, 3) : m }));
+      if (/^weekdays/i.test(node.name)) return WEEKDAY_NAMES.map(d => ({ Value: short ? d.slice(0, 3) : d }));
+    }
+    if (nsPath === 'Clock') return /am/i.test(node.name) ? [{ Value: 'AM' }, { Value: 'PM' }] : node.name === 'IsClock24' ? false : null;
+    if (nsPath === 'Collection' || nsPath === 'Text') return null;
     const conn = nsPath ? this.store.connectors[nsPath.toLowerCase()] : undefined;
     if (conn) {
-      const op = conn.ops[node.name.toLowerCase()];
+      const called = node.name.toLowerCase(), op = conn.ops[called] ?? conn.ops[called.replace(/_?(v\d)$/, '_$1')];
       const args = node.args.map(a => this.eval(a));
       if (op) { try { return op(args, this); } catch { return null; } }
       noteProblem(this.store, `${nsPath}.${node.name}() has no fake answer. Add one under connectorResponses.`);
@@ -625,13 +756,23 @@ export class Evaluator {
     const obj = this.evalMaybe(node.obj);
     if (isError(obj)) return obj;
     if (isRecord(obj)) {
-      return Object.prototype.hasOwnProperty.call(obj, node.name) ? obj[node.name] : null;
+      if (Object.prototype.hasOwnProperty.call(obj, node.name)) return obj[node.name];
+      if (node.name === 'IsSelected') {
+        for (let s = this.scope; s; s = s.outer) if (s.gallery && s.row === obj) { const chosen = this.readControl(s.gallery)?.Selected; return chosen != null && origin(chosen) === origin(obj); }
+      }
+      const drawn = drawnRows.get(obj);
+      if (drawn && Object.prototype.hasOwnProperty.call(this.store.controls, drawn + node.name)) return this.readControl(drawn + node.name);
+      return null;
     }
     if (obj === null && this.isVariable(node.obj)) return null; // a field of a blank record is blank
     if (obj === UNDEFINED || obj == null) {
       // enum reference like Align.Center / Icon.ChevronRight / 'ButtonCanvas.Appearance'.Transparent
       const path = this.enumPath(node);
-      if (path) return path;
+      let root: Node = node, deep = 0;
+      while (root.k === 'member') { root = root.obj; deep++; }
+      // Something of the app that is blank for now is blank, and not the name of an enum.
+      if (root.k === 'id' && (deep > 2 || /^(Self|Parent|ThisItem|ThisRecord)$/.test(root.v) || this.store.names.has(root.v))) return null;
+      if (path) return enumValue(path);
       return null;
     }
     return null;
@@ -664,6 +805,7 @@ export class Evaluator {
     const r = this.eval(node.r);
     if (isError(l)) return l;
     if (isError(r)) return r;
+    if ((op === '+' || op === '-') && (l instanceof Date || r instanceof Date)) return dateSum(l, r, op);
     switch (op) {
       case '+': return asNum(l) + asNum(r);
       case '-': return asNum(l) - asNum(r);
@@ -686,16 +828,25 @@ export class Evaluator {
   }
 
   // push a row scope and run fn
-  withRow<T>(row: any, alias: string | undefined, fn: () => T): T {
-    const frame: Frame = { fields: isRecord(row) ? row : { Value: row, Result: row } };
-    if (alias) frame.binds = { [alias]: row };
+  withRow<T>(row: any, as: Named | undefined, fn: () => T): T {
+    const frame: Frame = { fields: isRecord(row) ? row : { Value: row, Result: row }, row: isRecord(row) ? row : { Value: row }, from: as?.from };
+    if (as?.alias) frame.binds = { [as.alias]: row };
     this.stack.push(frame);
     try { return fn(); } finally { this.stack.pop(); }
   }
 
+  /** A column named in a function: "Title" as older apps write it, or Title. */
+  column(node: Node): string { return node.k === 'id' ? node.v : stringify(this.eval(node)); }
+
   evalCall(node: Node & { k: 'call' }): any {
     const name = node.name.toLowerCase();
     const raw = node.rawArgs;
+    const own = Object.prototype.hasOwnProperty.call(this.store.functions, node.name) ? this.store.functions[node.name] : undefined;
+    if (own) {
+      if (this.stack.length > 200) return null;
+      const args = node.args.map(a => this.eval(a));
+      return this.withRow(Object.fromEntries(own.params.map((p, i) => [p, args[i] ?? null])), undefined, () => this.eval(own.body));
+    }
 
     // ---- lazy / special forms -------------------------------------------
     switch (name) {
@@ -722,13 +873,13 @@ export class Evaluator {
       case 'coalesce': { for (const x of node.args) { const v = this.eval(x); if (v != null && v !== '') return v; } return null; }
       case 'filter': {
         const src = toTable(this.eval(raw[0].node));
-        const alias = raw[0].alias;
+        const alias = named(raw[0]);
         const preds = raw.slice(1);
         return src.filter(row => this.withRow(row, alias, () => preds.every(p => truthy(this.eval(p.node)))));
       }
       case 'lookup': {
         const src = toTable(this.eval(raw[0].node));
-        const alias = raw[0].alias;
+        const alias = named(raw[0]);
         const pred = raw[1];
         const resultExpr = raw[2];
         for (const row of src) {
@@ -739,7 +890,7 @@ export class Evaluator {
       }
       case 'sort': {
         const src = toTable(this.eval(raw[0].node)).slice();
-        const alias = raw[0].alias;
+        const alias = named(raw[0]);
         const keyExpr = raw[1];
         const desc = raw[2] ? this.isDescending(raw[2].node) : false;
         src.sort((x, y) => {
@@ -752,7 +903,7 @@ export class Evaluator {
       case 'sortbycolumns': {
         const src = toTable(this.eval(raw[0].node)).slice();
         const keys: { col: string; desc: boolean }[] = [];
-        for (let k = 1; k < raw.length; k += 2) keys.push({ col: stringify(this.eval(raw[k].node)), desc: raw[k + 1] ? this.isDescending(raw[k + 1].node) : false });
+        for (let k = 1; k < raw.length; k += 2) keys.push({ col: this.column(raw[k].node), desc: raw[k + 1] ? this.isDescending(raw[k + 1].node) : false });
         src.sort((x, y) => { for (const { col, desc } of keys) { const c = inOrder(x?.[col], y?.[col], desc); if (c) return c; } return 0; });
         return src;
       }
@@ -766,24 +917,24 @@ export class Evaluator {
       }
       case 'forall': {
         const src = toTable(this.eval(raw[0].node));
-        const alias = raw[0].alias;
+        const alias = named(raw[0]);
         const body = raw[1];
-        return src.map(row => this.withRow(row, alias, () => this.eval(body.node)));
+        return src.map(row => { const v = this.withRow(row, alias, () => this.eval(body.node)); return v == null || typeof v === 'object' && !(v instanceof Date) ? v : { Value: v }; });
       }
       case 'with': {
         const ctx = this.eval(raw[0].node);
-        return this.withRow(isRecord(ctx) ? ctx : {}, raw[0].alias, () => this.eval(raw[1].node));
+        return this.withRow(isRecord(ctx) ? ctx : {}, named(raw[0]), () => this.eval(raw[1].node));
       }
       case 'countif': {
         const src = toTable(this.eval(raw[0].node));
-        const alias = raw[0].alias;
+        const alias = named(raw[0]);
         const preds = raw.slice(1);
         return src.filter(row => this.withRow(row, alias, () => preds.every(p => truthy(this.eval(p.node))))).length;
       }
       case 'max': case 'min': case 'sum': case 'average': {
         const first = this.eval(raw[0].node);
         if (isTable(first) && raw[1]) {
-          const alias = raw[0].alias;
+          const alias = named(raw[0]);
           const vals = first.map(row => asNum(this.withRow(row, alias, () => this.eval(raw[1].node))));
           return aggregate(name, vals);
         }
@@ -792,39 +943,39 @@ export class Evaluator {
       }
       case 'concat': {
         const src = toTable(this.eval(raw[0].node));
-        const alias = raw[0].alias;
+        const alias = named(raw[0]);
         const sep = raw[2] ? stringify(this.eval(raw[2].node)) : '';
         return src.map(row => this.withRow(row, alias, () => stringify(this.eval(raw[1].node)))).join(sep);
       }
       // ---- table-shaping (column projection over a row scope) --------------
       case 'addcolumns': {
         const src = toTable(this.eval(raw[0].node));
-        const alias = raw[0].alias;
+        const alias = named(raw[0]);
         return src.map(row => this.withRow(row, alias, () => {
           const out = { ...row };
-          for (let i = 1; i + 1 < raw.length; i += 2) out[stringify(this.eval(raw[i].node))] = this.eval(raw[i + 1].node);
+          for (let i = 1; i + 1 < raw.length; i += 2) out[this.column(raw[i].node)] = this.eval(raw[i + 1].node);
           return out;
         }));
       }
       case 'dropcolumns': {
         const src = toTable(this.eval(raw[0].node));
-        const cols = raw.slice(1).map(a => stringify(this.eval(a.node)));
+        const cols = raw.slice(1).map(a => this.column(a.node));
         return src.map(row => { const o = { ...row }; for (const c of cols) delete o[c]; return o; });
       }
       case 'showcolumns': {
         const src = toTable(this.eval(raw[0].node));
-        const cols = raw.slice(1).map(a => stringify(this.eval(a.node)));
+        const cols = raw.slice(1).map(a => this.column(a.node));
         return src.map(row => { const o: any = {}; for (const c of cols) o[c] = row?.[c]; return o; });
       }
       case 'renamecolumns': {
         const src = toTable(this.eval(raw[0].node));
         const pairs: [string, string][] = [];
-        for (let i = 1; i + 1 < raw.length; i += 2) pairs.push([stringify(this.eval(raw[i].node)), stringify(this.eval(raw[i + 1].node))]);
+        for (let i = 1; i + 1 < raw.length; i += 2) pairs.push([this.column(raw[i].node), this.column(raw[i + 1].node)]);
         return src.map(row => { const o = { ...row }; for (const [oldN, newN] of pairs) if (oldN in o) { o[newN] = o[oldN]; delete o[oldN]; } return o; });
       }
       case 'distinct': {
         const src = toTable(this.eval(raw[0].node));
-        const alias = raw[0].alias;
+        const alias = named(raw[0]);
         const seen = new Set<string>(); const out: any[] = [];
         for (const row of src) {
           const v = this.withRow(row, alias, () => this.eval(raw[1].node));
@@ -837,7 +988,7 @@ export class Evaluator {
         const src = toTable(this.eval(raw[0].node));
         const term = stringify(this.eval(raw[1].node)).toLowerCase();
         if (!term) return src;
-        const cols = raw.slice(2).map(a => stringify(this.eval(a.node)));
+        const cols = raw.slice(2).map(a => this.column(a.node));
         return src.filter(row => cols.some(c => stringify(row?.[c]).toLowerCase().includes(term)));
       }
       case 'iferror': {
@@ -855,6 +1006,36 @@ export class Evaluator {
         }
         return last;
       }
+      case 'groupby': {
+        const src = toTable(this.eval(raw[0].node));
+        const cols = raw.slice(1).map(a => this.column(a.node));
+        const group = cols.pop() ?? 'Group';
+        const out = new Map<string, any>();
+        for (const row of src) {
+          const key = JSON.stringify(cols.map(c => row?.[c] ?? null));
+          if (!out.has(key)) out.set(key, { ...Object.fromEntries(cols.map(c => [c, row?.[c] ?? null])), [group]: [] });
+          out.get(key)[group].push(Object.fromEntries(Object.entries(row ?? {}).filter(([c]) => !cols.includes(c))));
+        }
+        return [...out.values()];
+      }
+      case 'ungroup': {
+        const group = this.column(raw[1].node);
+        return toTable(this.eval(raw[0].node)).flatMap(row => { const { [group]: inside, ...rest } = row ?? {}; return toTable(inside).map(r => ({ ...rest, ...r })); });
+      }
+      case 'choices': {
+        const at = raw[0].node, table = at.k === 'member' ? this.eval(at.obj) : null;
+        if (at.k !== 'member' || !isTable(table)) return [];
+        const seen = new Map<string, any>();
+        for (const row of table) for (const v of isTable(row?.[at.name]) ? row[at.name] : [row?.[at.name]]) if (v != null) seen.set(stringify(isRecord(v) ? v.Value ?? firstVal(v) : v), isRecord(v) ? v : { Value: v });
+        return [...seen.values()];
+      }
+      case 'stdevp': case 'varp': {
+        const vals = raw[1] ? toTable(this.eval(raw[0].node)).map(row => asNum(this.withRow(row, named(raw[0]), () => this.eval(raw[1].node)))) : node.args.map(a => asNum(this.eval(a)));
+        if (!vals.length) return 0;
+        const mean = vals.reduce((a, b) => a + b, 0) / vals.length, spread = vals.reduce((a, b) => a + (b - mean) ** 2, 0) / vals.length;
+        return name === 'varp' ? spread : Math.sqrt(spread);
+      }
+      case 'astype': case 'istype': { const v = this.eval(raw[0].node); return name === 'astype' ? v : v != null; }
       case 'iserror': return this.attempt(() => this.eval(node.args[0])).error != null;
       case 'isblankorerror': { const { value, error } = this.attempt(() => this.eval(node.args[0])); return error != null || value == null || value === ''; }
       case 'concurrent': { for (const x of node.args) this.eval(x); return true; }
@@ -862,8 +1043,8 @@ export class Evaluator {
 
     // ---- behavior (side-effecting) --------------------------------------
     switch (name) {
-      case 'set': { const target = (raw[0].node as any).v; this.store.vars[target] = this.eval(raw[1].node); return null; }
-      case 'updatecontext': { const rec = this.eval(raw[0].node); if (isRecord(rec)) Object.assign(this.store.vars, rec); return null; }
+      case 'set': { const target = (raw[0].node as any).v; { const v = this.eval(raw[1].node); this.store.vars[this.varKey(target)] = v; } return null; }
+      case 'updatecontext': { const rec = this.eval(raw[0].node); if (isRecord(rec)) for (const [k, v] of Object.entries(rec)) this.store.vars[this.varKey(k)] = v; return null; }
       case 'collect': case 'clearcollect': {
         const { ds, put } = this.targetTable(raw[0].node);
         const added: any[] = [];
@@ -901,11 +1082,11 @@ export class Evaluator {
         for (let i = 0; i < rows.length; i++) {
           const row = rows[i];
           for (let a = 1; a + 1 < raw.length; a += 2) {
-            const match = name === 'update' ? sameRow(row, one) || recordMatch(row, one, ds?.primaryKey) : this.withRow(row, raw[0].alias, () => truthy(this.eval(raw[a].node)));
+            const match = name === 'update' ? sameRow(row, one) || recordMatch(row, one, ds?.primaryKey) : this.withRow(row, named(raw[0]), () => truthy(this.eval(raw[a].node)));
             if (!match) continue;
             const refused = this.refusal(ds, 'update');
             if (refused) return refused;
-            const ch = this.withRow(row, raw[0].alias, () => this.eval(raw[a + 1].node));
+            const ch = this.withRow(row, named(raw[0]), () => this.eval(raw[a + 1].node));
             if (isRecord(ch)) { rows[i] = changedRow(rows[i], ch); changed = true; }
           }
         }
@@ -914,7 +1095,7 @@ export class Evaluator {
       }
       case 'removeif': {
         const { arr, ds, put } = this.targetTable(raw[0].node);
-        const kept = arr.filter(row => !this.withRow(row, raw[0].alias, () => raw.slice(1).every(p => truthy(this.eval(p.node)))));
+        const kept = arr.filter(row => !this.withRow(row, named(raw[0]), () => raw.slice(1).every(p => truthy(this.eval(p.node)))));
         if (kept.length === arr.length) return null;
         const refused = this.refusal(ds, 'delete');
         if (refused) return refused;
@@ -937,7 +1118,29 @@ export class Evaluator {
         return null;
       }
       case 'select': { const ctrl = this.controlName(raw[0]?.node); if (ctrl) this.host.selectControl?.(ctrl); return null; }
-      case 'reset': { const ctrl = this.controlName(raw[0]?.node); if (ctrl) { delete this.store.live[ctrl]; this.store.resets[ctrl] = (this.store.resets[ctrl] ?? 0) + 1; } return null; }
+      case 'reset': {
+        const ctrl = this.controlName(raw[0]?.node);
+        if (ctrl) { this.resetControl(ctrl); for (const key of Object.keys(this.store.controls)) if (key.startsWith(ctrl + '/')) this.resetControl(key); }
+        return null;
+      }
+      case 'savedata': { const v = JSON.stringify(this.eval(raw[0].node)); const as = stringify(this.eval(raw[1].node)); try { localStorage.setItem(this.store.saved + as, v); } catch { return this.fault('Internal', `SaveData could not keep ${as}.`, false); } return true; }
+      case 'loaddata': {
+        const as = stringify(this.eval(raw[1].node));
+        const ignore = raw[2] ? truthy(this.eval(raw[2].node)) : false;
+        let rows: any = null;
+        try { rows = JSON.parse(localStorage.getItem(this.store.saved + as) ?? 'null'); } catch { /* nothing kept */ }
+        if (!isTable(rows)) return ignore ? null : this.fault('Internal', `LoadData found nothing called ${as}.`, null);
+        const { arr, put } = this.targetTable(raw[0].node);
+        put([...arr, ...rows]);
+        return null;
+      }
+      case 'cleardata': { try { for (const k of Object.keys(localStorage)) if (raw[0] ? k === this.store.saved + stringify(this.eval(raw[0].node)) : k.startsWith(this.store.saved)) localStorage.removeItem(k); } catch { /* no storage */ } return null; }
+      case 'print': this.host.notify?.('Print() opens the print dialog in Power Apps.'); return null;
+      case 'exit': this.host.notify?.('Exit() closes the app in Power Apps.'); return null;
+      case 'requesthide': return null;
+      case 'confirm': return typeof window !== 'undefined' ? window.confirm(stringify(this.eval(raw[0].node))) : true;
+      case 'download': { this.host.launch?.(stringify(this.eval(raw[0].node))); return null; }
+      case 'relate': case 'unrelate': { raw.forEach(a => this.eval(a.node)); noteProblem(this.store, `${node.name}() does nothing here: tables are not linked to each other.`); return null; }
       case 'setfocus': { const ctrl = this.controlName(raw[0]?.node); if (ctrl) this.host.setFocus?.(ctrl); return null; }
       case 'launch': {
         const args = raw.map(a => this.eval(a.node));
@@ -950,17 +1153,33 @@ export class Evaluator {
         return null;
       }
       case 'copy': { this.host.copy?.(stringify(this.eval(raw[0].node))); return null; }
-      case 'navigate': { const screen = raw[0] ? this.enumPath(raw[0].node) || stringify(this.eval(raw[0].node)) : undefined; this.host.navigate?.(screen || undefined); return null; }
+      case 'navigate': { let screen: string | null = null;
+        if (raw[0]) { const v = this.evalMaybe(raw[0].node); screen = isRecord(v) && typeof v.ControlName === 'string' ? v.ControlName : typeof v === 'string' && v ? v : v === UNDEFINED ? this.enumPath(raw[0].node) : raw[0].node.k === 'id' ? raw[0].node.v : null; }
+        const context = raw[2] ? this.eval(raw[2].node) : null;
+        if (isRecord(context)) Object.assign(this.store.vars, context);
+        this.host.navigate?.(screen || undefined); return null; }
       case 'back': { this.host.back?.(); return null; }
       case 'notify': { this.host.notify?.(stringify(this.eval(raw[0].node)), raw[1] ? stringify(this.eval(raw[1].node)) : undefined, raw[2] ? asNum(this.eval(raw[2].node)) : undefined); return true; }
-      case 'newform': case 'editform': case 'viewform': case 'submitform': case 'resetform': noteProblem(this.store, `${node.name}() does nothing here: forms are drawn but not run.`); return null;
-      case 'refresh': case 'trace': case 'disabled': return null;
+      case 'newform': case 'editform': case 'viewform': case 'resetform': {
+        const key = this.controlName(raw[0]?.node);
+        const form = key ? this.store.forms[key] : undefined;
+        if (!key) return null;
+        const mode = { newform: 'FormMode.New', editform: 'FormMode.Edit', viewform: 'FormMode.View' }[name as string];
+        this.store.live[key] = { ...this.store.live[key], ...(mode ? { Mode: mode } : {}), Error: '', ErrorKind: 'ErrorKind.None' };
+        for (const [card, c] of Object.entries(form?.cards ?? {})) { this.resetControl(card); c.inside.forEach(n => this.resetControl(n)); }
+        if (name === 'resetform' && form?.onReset) this.within(form, key).evalSrc(form.onReset);
+        return null;
+      }
+      case 'submitform': { const key = this.controlName(raw[0]?.node); return key ? this.submit(key) : null; }
+      case 'refresh': case 'trace': case 'disabled': case 'enable': case 'disable': case 'refreshed': case 'revert': case 'setproperty': return null;
     }
 
     // ---- eager scalar functions -----------------------------------------
     const args = node.args.map(a => this.eval(a));
     switch (name) {
       case 'countrows': return isTable(args[0]) ? args[0].length : 0;
+      case 'counta': return isTable(args[0]) ? args[0].filter((r: any) => { const v = isRecord(r) ? firstVal(r) : r; return v != null && v !== ''; }).length : 0;
+      case 'count': return isTable(args[0]) ? args[0].filter((r: any) => typeof (isRecord(r) ? firstVal(r) : r) === 'number').length : 0;
       case 'isempty': return !isTable(args[0]) || args[0].length === 0;
       case 'isblank': return args[0] == null || args[0] === '';
       case 'blank': return null;
@@ -987,10 +1206,10 @@ export class Evaluator {
       case 'roundup': { const f = Math.pow(10, asNum(args[1] ?? 0)); return Math.ceil(asNum(args[0]) * f) / f; }
       case 'rounddown': { const f = Math.pow(10, asNum(args[1] ?? 0)); return Math.floor(asNum(args[0]) * f) / f; }
       case 'int': return Math.floor(asNum(args[0]));
-      case 'mod': return asNum(args[0]) % asNum(args[1]);
+      case 'mod': { const a = asNum(args[0]), b = asNum(args[1]); return b === 0 ? this.fault('Div0', 'Division by zero.', 0) : a - b * Math.floor(a / b); }
       case 'sqrt': return Math.sqrt(asNum(args[0]));
       case 'power': return Math.pow(asNum(args[0]), asNum(args[1]));
-      case 'table': return args.filter(a => a != null);
+      case 'table': return args.filter(a => a != null).flatMap(a => (isTable(a) ? a : [a]));
       case 'rgba': return rgbaString(args);
       case 'colorvalue': return stringify(args[0]);
       case 'datevalue': { const s = stringify(args[0] ?? ''); if (!s) return null; const d = new Date(s); return isNaN(d.getTime()) ? this.fault('InvalidArgument', 'The value could not be converted to a date.', null) : d; }
@@ -1030,7 +1249,7 @@ export class Evaluator {
       case 'unichar': return String.fromCodePoint(asNum(args[0]));
       case 'plaintext': return stringify(args[0] ?? '').replace(/<[^>]*>/g, '');
       case 'encodeurl': return encodeURIComponent(stringify(args[0] ?? ''));
-      case 'ismatch': { try { return new RegExp(matchPattern(stringify(args[1] ?? ''))).test(stringify(args[0] ?? '')); } catch { return false; } }
+      case 'ismatch': return matches(stringify(args[0]), args[1], stringify(args[2]) || 'complete').length > 0;
       case 'isnumeric': return typeof args[0] === 'number' ? !isNaN(args[0]) : (args[0] != null && args[0] !== '' && !isNaN(Number(args[0])));
       case 'boolean': return truthy(args[0]);
       // ---- math -----------------------------------------------------------
@@ -1042,11 +1261,66 @@ export class Evaluator {
       case 'rand': return Math.random();
       case 'randbetween': { const lo = asNum(args[0]), hi = asNum(args[1]); return Math.floor(Math.random() * (hi - lo + 1)) + lo; }
       case 'sequence': { const n = asNum(args[0]); const start = args[1] != null ? asNum(args[1]) : 1; const step = args[2] != null ? asNum(args[2]) : 1; return Array.from({ length: Math.max(0, n) }, (_, i) => ({ Value: start + i * step })); }
-      case 'colorfade': return args[0]; // pass-through (no real fade yet)
+      case 'colorfade': return fade(args[0], asNum(args[1]));
+      case 'shuffle': { const out = toTable(args[0]).slice(); for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; } return out; }
+      case 'sin': case 'cos': case 'tan': case 'asin': case 'acos': case 'atan': return Math[name as 'sin'](asNum(args[0]));
+      case 'cot': return 1 / Math.tan(asNum(args[0]));
+      case 'atan2': return Math.atan2(asNum(args[1]), asNum(args[0]));
+      case 'degrees': return asNum(args[0]) * 180 / Math.PI;
+      case 'radians': return asNum(args[0]) * Math.PI / 180;
+      case 'hex2dec': return parseInt(stringify(args[0]), 16) || 0;
+      case 'dec2hex': return (Math.round(asNum(args[0])) >>> 0).toString(16).toUpperCase().padStart(asNum(args[1] ?? 0), '0');
+      case 'weeknum': { const d = toDate(args[0]); if (!d) return 0; const first = new Date(d.getFullYear(), 0, 1); return Math.ceil(((d.getTime() - first.getTime()) / 86400000 + first.getDay() + 1) / 7); }
+      case 'isoweeknum': { const d = toDate(args[0]); return d ? isoWeek(d) : 0; }
+      case 'edate': return dateAdd(args[0], asNum(args[1]), 'Months');
+      case 'eomonth': { const d = toDate(args[0]); return d ? new Date(d.getFullYear(), d.getMonth() + asNum(args[1]) + 1, 0) : null; }
+      case 'timezoneoffset': return (toDate(args[0]) ?? new Date()).getTimezoneOffset();
+      case 'timevalue': { const m = /(\d+):(\d+)(?::(\d+))?\s*([ap]m)?/i.exec(stringify(args[0])); return m ? new Date(1970, 0, 1, (Number(m[1]) % (m[4] ? 12 : 24)) + (/pm/i.test(m[4] ?? '') ? 12 : 0), Number(m[2]), Number(m[3] ?? 0)) : null; }
+      case 'isutctoday': return args[0] instanceof Date && args[0].toISOString().slice(0, 10) === new Date().toISOString().slice(0, 10);
+      case 'match': case 'matchall': {
+        const found = matches(stringify(args[0]), args[1], stringify(args[2]));
+        const as = (m: RegExpMatchArray) => ({ FullMatch: m[0], StartMatch: (m.index ?? 0) + 1, SubMatches: m.slice(1).map(v => ({ Value: v ?? null })), ...(m.groups ?? {}) });
+        return name === 'matchall' ? found.map(as) : found.length ? as(found[0]) : null;
+      }
+      case 'errors': case 'validate': return name === 'errors' ? [] : null;
       default:
         noteProblem(this.store, `${node.name}() is not implemented. It gives blank.`);
         return null;
     }
+  }
+
+  resetControl(key: string): void { delete this.store.live[key]; this.store.resets[key] = (this.store.resets[key] ?? 0) + 1; }
+
+  /** An evaluator for a form's own formulas. */
+  private within(form: FormEntry, key: string): Evaluator { return new Evaluator(this.store, this.host, { User: this.root.User, Self: { ...this.store.controls[key], ...this.store.live[key] }, ThisItem: form.item }, form.scope); }
+
+  /** SubmitForm: what the cards hold is written to the form's table. */
+  private submit(key: string): any {
+    const form = this.store.forms[key];
+    if (!form) { noteProblem(this.store, `SubmitForm(${key}) found no form: it is on another screen or is not drawn.`); return null; }
+    const now = { ...this.store.controls[key], ...this.store.live[key] };
+    const adding = /new/i.test(String(now.Mode ?? ''));
+    const changes: Record<string, any> = {};
+    let missing = '';
+    for (const [card, c] of Object.entries(form.cards)) {
+      const value = c.update ? new Evaluator(this.store, this.host, { User: this.root.User, Self: c.self, Parent: this.store.controls[key], ThisItem: c.item }, c.scope).evalSrc(c.update) : undefined;
+      const empty = value == null || value === '';
+      const wrong = c.required && empty ? `${c.title || c.field} is required.` : '';
+      this.store.live[card] = { ...this.store.live[card], Error: wrong, Valid: !wrong };
+      if (wrong) missing ||= wrong;
+      if (c.update) changes[c.field] = value;
+    }
+    const target = form.source ? { k: 'id', v: form.source } as Node : null;
+    const before = this.store.unhandled.length;
+    const row = missing || !target ? null : this.patchOne(target, adding ? {} : form.item ?? {}, [changes]);
+    if (!missing && !target) noteProblem(this.store, `${key} is not bound to a table this player knows, so nothing was saved.`);
+    const failed = missing || (isError(row) ? row.message : '');
+    if (isError(row)) this.store.unhandled.splice(before);
+    this.store.live[key] = { ...this.store.live[key], Error: failed, ErrorKind: failed ? 'ErrorKind.Validation' : 'ErrorKind.None', Valid: !failed, ...(failed ? {} : { Mode: 'FormMode.Edit', LastSubmit: row ?? changes }) };
+    const next = failed ? form.onFailure : form.onSuccess;
+    if (next) this.within(form, key).evalSrc(next);
+    else if (failed && !missing) this.host.notify?.(failed, 'NotificationType.Error');
+    return null;
   }
 
   /** One row of a Patch: changes the row that `base` stands for, or adds a row. */
@@ -1068,6 +1342,43 @@ export class Evaluator {
 
 const UNDEFINED = Symbol('undef');
 
+/** What the device tells an app. */
+const SIGNALS: Record<string, any> = {
+  Connection: { Connected: true, Metered: false, Sync: 'ConnectionSync.Connected' },
+  Location: { Latitude: 0, Longitude: 0, Altitude: 0 },
+  Compass: { Heading: 0 },
+  Acceleration: { X: 0, Y: 0, Z: 0 },
+  Host: { BrowserUserAgent: 'canvas player', OSType: 'Web', SessionID: '00000000-0000-0000-0000-000000000000', TenantID: '00000000-0000-0000-0000-000000000000', Version: '0' },
+};
+
+/** Enum values an app may write without the enum's name: White, Bold, Center. */
+const BARE = new Set(('Bold Semibold Normal Lighter Left Right Center Justify Top Middle Bottom Solid Dashed Dotted None Edit View Disabled New Vertical Horizontal Fill Fit Stretch Tile '
+  + 'Ascending Descending Years Quarters Months Days Hours Minutes Seconds Milliseconds SingleLine MultiLine Password Text Number LongDate ShortDate LongTime ShortTime LongDateTime ShortDateTime LongTime24 ShortTime24 LongDateTime24 ShortDateTime24 UTC').split(' '));
+const bareValue = (name: string): any => namedColor(name) ?? (BARE.has(name) ? name : null);
+
+/** What an enum's value stands for where the drawing code or another function needs it. */
+function enumValue(path: string): any {
+  const at = path.indexOf('.'), first = path.slice(0, at), rest = path.slice(at + 1);
+  if (first === 'Color') return namedColor(rest) ?? path;
+  if (first === 'Font') return rest;
+  if (first === 'Match') return PATTERNS[rest] ?? path;
+  return path;
+}
+
+/** Date + days, time or date, and date - date in days. */
+function dateSum(l: any, r: any, op: string): any {
+  const isTime = (d: any) => d instanceof Date && d.getFullYear() === 1970 && d.getMonth() === 0 && d.getDate() === 1;
+  const sinceMidnight = (d: Date) => ((d.getHours() * 60 + d.getMinutes()) * 60 + d.getSeconds()) * 1000 + d.getMilliseconds();
+  if (op === '-' && l instanceof Date && r instanceof Date && (!isTime(r) || isTime(l))) return (l.getTime() - r.getTime()) / 86400000;
+  const [date, other] = l instanceof Date && !(isTime(l) && r instanceof Date) ? [l, r] : [r as Date, l];
+  if (!(date instanceof Date)) return null;
+  const amount = other instanceof Date ? sinceMidnight(other) : asNum(other) * 86400000;
+  const out = new Date(date.getTime());
+  if (amount % 86400000 === 0) out.setDate(out.getDate() + (op === '-' ? -1 : 1) * amount / 86400000); // whole days keep the time of day when the clocks change
+  else out.setTime(out.getTime() + (op === '-' ? -amount : amount));
+  return out;
+}
+
 function firstVal(rec: Record<string, any>): any { const ks = Object.keys(rec); return ks.length ? rec[ks[0]] : null; }
 
 function eq(a: any, b: any): boolean {
@@ -1075,6 +1386,8 @@ function eq(a: any, b: any): boolean {
   if (typeof a === 'number' && typeof b === 'number') return a === b;
   if (typeof a === 'boolean' || typeof b === 'boolean') return Boolean(a) === Boolean(b);
   if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
+  if (isRecord(a) && isRecord(b)) return origin(a) === origin(b) || (a.ControlName != null ? a.ControlName === b.ControlName : JSON.stringify(a) === JSON.stringify(b));
+  if (isRecord(a) || isRecord(b)) return false;
   return stringify(a) === stringify(b);
 }
 
@@ -1082,7 +1395,8 @@ const collator = new Intl.Collator('en', { sensitivity: 'variant' });
 /** The order Sort() and SortByColumns() give two values: numbers, dates and yes/no by value, text as the language orders it. */
 function cmp(a: any, b: any): number {
   if (typeof a === 'string' && typeof b === 'string') return collator.compare(a, b);
-  const na = a instanceof Date ? a.getTime() : typeof a === 'boolean' ? Number(a) : a, nb = b instanceof Date ? b.getTime() : typeof b === 'boolean' ? Number(b) : b;
+  const by = (v: any) => (v instanceof Date ? v.getTime() : typeof v === 'boolean' ? Number(v) : v);
+  const na = by(a), nb = by(b);
   if (typeof na === 'number' && typeof nb === 'number') return na - nb;
   return collator.compare(stringify(a), stringify(b));
 }
@@ -1212,12 +1526,21 @@ function dateDiff(a: any, b: any, units: string): number {
   }
 }
 
-/** Maps Power Fx Match.* enum patterns to a JS regex source; passes through raw regex. */
-function matchPattern(p: string): string {
-  const map: Record<string, string> = {
-    'Match.Email': "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", 'Email': "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
-    'Match.Digit': "\\d", 'Match.Letter': "[A-Za-z]", 'Match.MultipleDigits': "\\d+",
-    'Match.Any': '.', 'Match.Hyphen': '-', 'Match.Period': '\\.', 'Match.Comma': ',',
-  };
-  return map[p] ?? p;
+/** The Match enum as regular expressions. */
+const PATTERNS: Record<string, string> = {
+  Email: '[^@\\s]+@[^@\\s]+\\.[^@\\s]+', Digit: '\\d', Letter: '[A-Za-z]', MultipleDigits: '\\d+', MultipleLetters: '[A-Za-z]+', OptionalDigits: '\\d*', OptionalLetters: '[A-Za-z]*',
+  MultipleSpaces: '\\s+', OptionalSpaces: '\\s*', MultipleNonSpaces: '\\S+', OptionalNonSpaces: '\\S*', NonSpace: '\\S', Space: '\\s', Any: '.', Hyphen: '-', Period: '\\.', Comma: ',', LeftParen: '\\(', RightParen: '\\)', Tab: '\\t',
+};
+
+/** Everything a pattern finds. "complete" in the options: only when it matches the whole text. */
+function matches(text: string, pattern: any, options: string): RegExpMatchArray[] {
+  let source = stringify(pattern);
+  source = PATTERNS[source] ?? source;
+  let flags = /ignorecase/i.test(options) ? 'gi' : 'g';
+  source = source.replace(/^\(\?([imsn]+)\)/, (_m, f: string) => { for (const c of f) if ('ims'.includes(c) && !flags.includes(c)) flags += c; return ''; });
+  if (/multiline/i.test(options)) flags += 'm';
+  if (/beginswith/i.test(options)) source = `^(?:${source})`;
+  else if (/endswith/i.test(options)) source = `(?:${source})$`;
+  else if (/complete/i.test(options) && !/contains/i.test(options)) source = `^(?:${source})$`;
+  try { return [...text.matchAll(new RegExp(source, flags))]; } catch { return []; }
 }

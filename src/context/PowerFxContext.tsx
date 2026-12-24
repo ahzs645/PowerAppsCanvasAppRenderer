@@ -1,12 +1,13 @@
 import React, { createContext, useContext, useRef, useState, useCallback, type ReactNode } from 'react';
-import { Evaluator, createStore, noteProblem, parseFormula, type Store, type Host } from '../utils/powerfx';
+import { startingValues } from '../utils/starting';
+import { Evaluator, createStore, noteProblem, parseFormula, parseFormulas, type Store, type Host, type Scope } from '../utils/powerfx';
 import { applyConnectionsConfig, type ConnectionsConfig } from '../utils/connections';
 import { userRecord, type PlayerUser } from '../utils/run';
 
 interface PowerFxContextValue {
-    evaluate: (expression: string, self?: any, parent?: any, itemContext?: any) => any;
-    execute: (action: string, itemContext?: any, selfObj?: any, parent?: any) => void;
-    registerControl: (name: string, props: any, onSelect?: string) => void;
+    evaluate: (expression: string, self?: any, parent?: any, itemContext?: any, scope?: Scope) => any;
+    execute: (action: string, itemContext?: any, selfObj?: any, parent?: any, scope?: Scope) => void;
+    registerControl: (name: string, props: any, onSelect?: string, place?: { scope?: Scope; parent?: any; item?: any; quiet?: boolean }) => void;
     /** Records what the person typed or chose in a control. null forgets it. `quiet` draws nothing again. */
     setLive: (name: string, values: any, quiet?: boolean) => void;
     store: Store;
@@ -27,6 +28,16 @@ interface PowerFxProviderProps {
     currentUser?: PlayerUser | null;
     /** The names the app's formulas set (declaredNames). */
     declared?: string[];
+    formulas?: string | null;
+    media?: Record<string, string>;
+    /** The names of the app's controls. */
+    controlNames?: Record<string, any>;
+    /** The app's screens, the one that is open, and the size of the canvas. */
+    screens?: string[];
+    activeScreen?: string;
+    size?: { w: number; h: number };
+    title?: string;
+    wrapRecords?: boolean;
     /** What Param() gives. */
     params?: Record<string, string>;
     /** Hands out the store, so the page around the app can read its data and its problems. */
@@ -36,7 +47,7 @@ interface PowerFxProviderProps {
 }
 
 /** How many times in a row the screen is drawn again because a control that a formula reads has moved or changed. */
-const MAX_SETTLE = 8;
+const MAX_SETTLE = 150;
 /** Select() calls that one press may lead to. Two buttons that select each other would never end. */
 const MAX_SELECTS = 1000;
 
@@ -45,12 +56,14 @@ const differs = (a: any, b: any) => {
     for (const key of Object.keys(b)) {
         const x = a[key], y = b[key];
         if (x === y || (key !== 'Selected' && typeof y === 'object' && y !== null) || typeof y === 'function') continue;
+        // A table written in a formula is made anew each time: the same row is still the same row.
+        if (key === 'Selected' && x && y && typeof x === 'object' && typeof y === 'object' && !(x instanceof Date) && !differs(x, y) && !differs(y, x)) continue;
         if (!(Number.isNaN(x) && Number.isNaN(y))) return true;
     }
     return false;
 };
 
-export const PowerFxProvider: React.FC<PowerFxProviderProps> = ({ children, onNavigate, onNotify, onBack, onLaunch, onCopy, onStart, connections, currentUser, declared, params, onStore, onActivity }) => {
+export const PowerFxProvider: React.FC<PowerFxProviderProps> = ({ children, onNavigate, onNotify, onBack, onLaunch, onCopy, onStart, connections, currentUser, declared, formulas, media, controlNames, screens, activeScreen, size, title, wrapRecords, params, onStore, onActivity }) => {
     const storeRef = useRef<Store>(createStore());
     const [version, setTick] = useState(0);
     const startedRef = useRef<string | null>(null);
@@ -64,10 +77,38 @@ export const PowerFxProvider: React.FC<PowerFxProviderProps> = ({ children, onNa
         storeRef.current.params = params ?? {};
         storeRef.current.declared = new Set(declared);
         applyConnectionsConfig(storeRef.current, connections, user);
+        storeRef.current.media = media ?? {};
+        storeRef.current.wrapRecords = wrapRecords;
+        storeRef.current.names = new Set([...Object.keys(controlNames ?? {}), ...Object.keys(connections?.dataSources ?? {})]);
+        // A control of another screen, or in a container that is hidden: worked out from its formulas when one asks.
+        const asked = new Set<string>();
+        storeRef.current.undrawn = name => {
+            const node = controlNames && Object.prototype.hasOwnProperty.call(controlNames, name) ? controlNames[name] : null;
+            if (!node?.As || node.As === 'screen' || asked.has(name)) return null;
+            const self: any = { ControlName: name };
+            const read = (key: string) => { try { return new Evaluator(storeRef.current!, hostRef.current!, { Self: self, User: user }).eval(parseFormula(String(node[key]))); } catch { return null; } };
+            for (const key of Object.keys(node)) if (!key.startsWith('_') && !(key in self) && !/^(As|Variant|On[A-Z].*)$/.test(key)) {
+                let done = typeof node[key] !== 'string', value = node[key];
+                Object.defineProperty(self, key, { enumerable: true, configurable: true, get: () => { if (!done) { done = true; value = null; value = read(key); } return value; } });
+            }
+            asked.add(name);
+            try {
+                for (const [key, value] of Object.entries(startingValues(node.As, self))) Object.defineProperty(self, key, { enumerable: true, configurable: true, value });
+            } catch { /* the plain properties will do */ } finally { asked.delete(name); }
+            return self;
+        };
+        storeRef.current.saved = `canvas-player:${title ?? ''}:`;
+        try { Object.assign(storeRef.current, parseFormulas(formulas ?? '')); } catch (e) { noteProblem(storeRef.current, `App.Formulas could not be read: ${e instanceof Error ? e.message : String(e)}`); }
     }
+    // App and the screens, as formulas see them.
+    const w = size?.w ?? 1366, h = size?.h ?? 768;
+    storeRef.current.screens = Object.fromEntries((screens ?? []).map(name => [name, { ControlName: name, Name: name, Width: w, Height: h, Size: w <= 600 ? 1 : w <= 900 ? 2 : w <= 1200 ? 3 : 4 }]));
+    storeRef.current.controls.App = { ControlName: 'App', Width: w, Height: h, DesignWidth: w, DesignHeight: h, MinScreenWidth: 320, MinScreenHeight: 320, SizeBreakpoints: [{ Value: 600 }, { Value: 900 }, { Value: 1200 }], ActiveScreen: storeRef.current.screens[activeScreen ?? ''] ?? null, StudioVersion: '3.0.0' };
 
     // Select() is queued, as in Power Apps: the other formula runs when the current one has finished.
     const queueRef = useRef<string[]>([]);
+    const controlsRef = useRef(controlNames);
+    React.useLayoutEffect(() => { controlsRef.current = controlNames; });
     // What App.OnStart asks of the page around the app waits until the first drawing is done.
     const waitingRef = useRef<(() => void)[] | null>(null);
     const outside = useRef({ onNavigate, onNotify, onBack, onLaunch, onCopy, onActivity });
@@ -90,18 +131,22 @@ export const PowerFxProvider: React.FC<PowerFxProviderProps> = ({ children, onNa
         };
     }
 
-    const run = useCallback((formula: string, root: Record<string, any>, what: string) => {
+    const run = useCallback((formula: string, root: Record<string, any>, what: string, scope?: Scope) => {
         const store = storeRef.current;
-        const step = (source: string, scope: Record<string, any>, label: string) => {
-            try { new Evaluator(store, hostRef.current!, scope).eval(parseFormula(source)); }
+        const step = (source: string, names: Record<string, any>, label: string, at?: Scope) => {
+            try { new Evaluator(store, hostRef.current!, names, at).eval(parseFormula(source)); }
             catch (e) { console.warn(`${label} failed`, e); noteProblem(store, `${label} stopped: ${e instanceof Error ? e.message : String(e)}`); }
         };
-        step(formula, root, what);
+        step(formula, root, what, scope);
         for (let n = 0; queueRef.current.length; n++) {
             const name = queueRef.current.shift()!;
             if (n >= MAX_SELECTS) { queueRef.current = []; noteProblem(store, `Select() went on for more than ${MAX_SELECTS} steps and was stopped at ${name}.`); break; }
-            const next = store.onSelects[name];
-            if (next) step(next, { User: root.User, Self: store.controls[name] }, `${name}.OnSelect`);
+            // A button in a hidden container is not drawn, and can still be selected.
+            const next = store.onSelects[name] ?? controlsRef.current?.[name]?.OnSelect;
+            const place = store.places[name] ?? {};
+            // A gallery's formula works on the row that was pressed.
+            const item = store.controls[name]?.AllItems !== undefined ? store.live[name]?.Selected ?? store.controls[name].Selected : place.item;
+            if (next) step(next, { User: root.User, Self: store.controls[name], Parent: place.parent, ThisItem: item }, `${name}.OnSelect`, place.scope);
             else if (!store.controls[name]) noteProblem(store, `Select(${name}) reached no control: it is on another screen or is not drawn.`);
         }
         // An error nothing looked at is shown to the person, and the rest of the formula still ran.
@@ -126,30 +171,35 @@ export const PowerFxProvider: React.FC<PowerFxProviderProps> = ({ children, onNa
     }, []);
 
     const settleRef = useRef(0);
-    const evaluate = useCallback((expression: string, self?: any, parent?: any, itemContext?: any) => {
+    const evaluate = useCallback((expression: string, self?: any, parent?: any, itemContext?: any, scope?: Scope) => {
         if (typeof expression !== 'string') return expression;
-        const ev = new Evaluator(storeRef.current, hostRef.current!, { Self: self, Parent: parent, ThisItem: itemContext, User: user });
+        const ev = new Evaluator(storeRef.current, hostRef.current!, { Self: self, Parent: parent, ThisItem: itemContext, User: user }, scope);
         try { return ev.eval(parseFormula(expression)); }
         catch { return expression.startsWith('=') ? expression.slice(1) : expression; }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user.FullName, user.Email]);
 
-    const execute = useCallback((action: string, itemContext?: any, selfObj?: any, parent?: any) => {
+    const execute = useCallback((action: string, itemContext?: any, selfObj?: any, parent?: any, scope?: Scope) => {
         if (!action) return;
-        run(action, { Self: selfObj, Parent: parent, ThisItem: itemContext, User: user }, `${selfObj?.ControlName ?? 'A control'}'s formula`);
+        run(action, { Self: selfObj, Parent: parent, ThisItem: itemContext, User: user }, `${selfObj?.ControlName ?? 'A control'}'s formula`, scope);
         settleRef.current = 0;
         setTick(t => t + 1);
         outside.current.onActivity?.();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user.FullName, user.Email, run]);
 
-    const registerControl = useCallback((name: string, props: any, onSelect?: string) => {
+    const registerControl = useCallback((name: string, props: any, onSelect?: string, place?: { scope?: Scope; parent?: any; item?: any; quiet?: boolean }) => {
         const store = storeRef.current;
+        store.places[name] = place ?? {};
         const before = store.controls[name];
         store.controls[name] = props;
         if (onSelect) store.onSelects[name] = onSelect; else delete store.onSelects[name];
         // Another control's formula reads this one, and it has changed: draw again.
-        if (store.wanted.has(name) && differs(before, props) && settleRef.current < MAX_SETTLE) { settleRef.current++; setTick(t => t + 1); }
+        if (!place?.quiet && store.wanted.has(name) && differs(before, props) && settleRef.current < MAX_SETTLE) {
+            settleRef.current++;
+            // React stops a long run of updates inside one another, so every so often the run starts afresh.
+            if (settleRef.current % 15) setTick(t => t + 1); else setTimeout(() => setTick(t => t + 1), 0);
+        }
     }, []);
 
     const setLive = useCallback((name: string, values: any, quiet?: boolean) => {

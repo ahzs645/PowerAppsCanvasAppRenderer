@@ -4,7 +4,8 @@
  *   https://example.com/renderer/?app=app/app.json
  *   https://example.com/renderer/?app=app/app.json&screen=RegisterScreen&embed=1
  *
- * `app` is the address of either one `.pa.yaml` file or a manifest:
+ * `app` is the address of one `.pa.yaml` file, a packaged app (`.msapp`, or a
+ * solution `.zip` that holds one), or a manifest:
  *
  *   {
  *     "format": "canvas-app-manifest-v1",
@@ -36,6 +37,8 @@ export interface RemoteApp {
     /** True when the app comes from another origin than the page. */
     foreign: boolean;
     files: AppFile[];
+    /** The bytes of a packaged app: a .msapp file or a solution .zip. */
+    packed?: ArrayBuffer;
     connectionsText: string | null;
     startScreen: string | null;
     size: { w: number; h: number } | null;
@@ -129,7 +132,9 @@ export function checkedUrl(address: string, base: string = window.location.href)
     return url;
 }
 
-async function fetchText(url: URL): Promise<string> {
+const fetchText = async (url: URL): Promise<string> => (await fetchFile(url)).text();
+
+async function fetchFile(url: URL): Promise<Response> {
     let response: Response;
     try { response = await fetch(url.href, { credentials: 'omit' }); } catch (e) {
         const reason = e instanceof Error ? e.message : String(e);
@@ -137,9 +142,10 @@ async function fetchText(url: URL): Promise<string> {
         throw new AppLoadError(`Could not reach ${url.href}: ${reason}.${hint}`);
     }
     if (!response.ok) throw new AppLoadError(`${url.href} answered ${response.status} ${response.statusText}`.trim());
-    return response.text();
+    return response;
 }
 
+const MAX_PACKAGE = 100 * 1024 * 1024;
 const baseName = (url: URL) => decodeURIComponent(url.pathname.split('/').filter(Boolean).pop() || url.host);
 
 /** Fetches the app a link points at: one `.pa.yaml` file or a manifest and the files it lists. */
@@ -150,6 +156,12 @@ export async function fetchRemoteApp(address: string): Promise<RemoteApp> {
     if (/\.pa\.ya?ml$/i.test(url.pathname)) {
         const text = await fetchText(url);
         return { title: baseName(url), url: url.href, foreign, files: [{ name: baseName(url), text }], connectionsText: null, startScreen: null, size: null };
+    }
+
+    if (/\.(msapp|zip)$/i.test(url.pathname)) {
+        const packed = await (await fetchFile(url)).arrayBuffer();
+        if (packed.byteLength > MAX_PACKAGE) throw new AppLoadError(`The package is larger than ${MAX_PACKAGE / 1024 / 1024} MB.`);
+        return { title: baseName(url), url: url.href, foreign, files: [], packed, connectionsText: null, startScreen: null, size: null };
     }
 
     const manifestText = await fetchText(url);

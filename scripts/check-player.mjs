@@ -98,7 +98,7 @@ await Promise.all([
     await is('Copy fills the clipboard', () => page.evaluate(() => navigator.clipboard.readText()), 'on the clipboard');
     await press('btnUnknown');
     await page.getByText('1 problem', { exact: true }).click();
-    await is('a function the player lacks is listed', () => page.locator('[aria-label=Problems] li').allInnerTexts(), ['StdevP() is not implemented. It gives blank.']);
+    await is('a function the player lacks is listed', () => page.locator('[aria-label=Problems] li').allInnerTexts(), ['AISummarize() is not implemented. It gives blank.']);
   }),
   run('saves', '&user=Ada Lovelace <ada@example.com>', async ({ page, c, is, text, press }) => {
     await is('the link says who runs the app', text('lblWho'), 'Ada Lovelace / ada@example.com');

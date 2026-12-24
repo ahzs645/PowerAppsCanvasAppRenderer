@@ -482,7 +482,7 @@ Screens:
             Text: |-
               ="Unknown"
             OnSelect: |-
-              =Set(varLog, StdevP(1, 2))
+              =Set(varLog, AISummarize(1, 2))
       - btnOff:
           Control: Classic/Button
           Properties:

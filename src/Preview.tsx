@@ -8,11 +8,12 @@ import type { Store } from './utils/powerfx';
 import { InspectContext } from './context/InspectContext';
 import ControlMapper from './components/ControlMapper';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { parsePowerYAML, extractOnStart, declaredNames, loadAppFromFiles, type LoadedApp } from './utils/parser';
+import { parsePowerYAML, extractOnStart, declaredNames, namesOfControls, loadAppFromFiles, type LoadedApp } from './utils/parser';
 import { parseConnectionsConfig, type ConnectionsConfig } from './utils/connections';
 import defaultYaml from './default.yaml?raw';
 import defaultConnections from './default-connections.json';
 import { fetchRemoteApp, readLinkOptions } from './utils/remoteApp';
+import { openPackage } from './utils/msapp';
 
 interface AppState extends LoadedApp { title: string; }
 
@@ -37,10 +38,11 @@ const ZOOM_OPTIONS: { label: string; value: 'fit' | number }[] = [
 ];
 const inputStyle: React.CSSProperties = { background: '#1c2030', color: '#e8eaed', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 6, padding: '4px 6px', fontSize: 12 };
 
-const PA_RE = /\.pa\.yaml$/i;
+const PA_RE = /\.pa\.ya?ml$/i;
+const PACKAGE_RE = /\.(msapp|zip)$/i;
 
 // Recursively collect *.pa.yaml + connections.json files from a drag-drop DataTransfer.
-async function filesFromDataTransfer(dt: DataTransfer): Promise<{ name: string; text: string }[]> {
+async function filesFromDataTransfer(dt: DataTransfer): Promise<{ files: { name: string; text: string }[]; packed: File | null }> {
     const out: File[] = [];
     const roots = Array.from(dt.items || [])
         .map(it => (it.webkitGetAsEntry ? it.webkitGetAsEntry() : null))
@@ -63,7 +65,7 @@ async function filesFromDataTransfer(dt: DataTransfer): Promise<{ name: string; 
     else out.push(...Array.from(dt.files || []));
 
     const wanted = out.filter(f => (PA_RE.test(f.name) || CONN_RE.test(f.name)) && !f.name.startsWith('_'));
-    return Promise.all(wanted.map(async f => ({ name: f.name, text: await f.text() })));
+    return { files: await Promise.all(wanted.map(async f => ({ name: f.name, text: await f.text() }))), packed: wanted.length ? null : out.find(f => PACKAGE_RE.test(f.name)) ?? null };
 }
 
 const Preview: React.FC = () => {
@@ -86,6 +88,9 @@ const Preview: React.FC = () => {
     const [dragOver, setDragOver] = React.useState(false);
     const [loadError, setLoadError] = React.useState<string | null>(null);
     const fileInputRef = React.useRef<HTMLInputElement>(null);
+    // The package the app came from, when it holds several apps.
+    const [bundle, setBundle] = React.useState<{ buffer: ArrayBuffer; name: string; apps: string[]; at: number } | null>(null);
+    const [note, setNote] = React.useState<string | null>(null);
 
     // Fake connections / data sources (editable JSON; bundled default to start).
     const [connText, setConnText] = React.useState<string>(DEFAULT_CONN_TEXT);
@@ -163,6 +168,8 @@ const Preview: React.FC = () => {
         const loaded = loadAppFromFiles(paFiles);
         if (!loaded.names.length) { setLoadError('No screens found in those .pa.yaml files.'); return; }
         setLoadError(null);
+        setBundle(null);
+        setNote(null);
         setApp({ ...loaded, title });
         const connections = connFile ? parseConnectionsConfig(connFile.text) : connConfig;
         setActiveScreen(screen && loaded.names.includes(screen) ? screen : firstScreen(loaded, connections, settings.user, settings.params));
@@ -173,19 +180,43 @@ const Preview: React.FC = () => {
         setAppKey(k => k + 1);
     }, [connConfig, firstScreen, settings.user, settings.params]);
 
+    const loadPackage = React.useCallback(async (buffer: ArrayBuffer, name: string, which = 0, screen?: string | null) => {
+        const { connections, madeUp, others, size: canvas, ...loaded } = await openPackage(buffer, name, which);
+        setLoadError(null);
+        setApp(old => { for (const url of Object.values(old.media ?? {})) if (url.startsWith('blob:')) URL.revokeObjectURL(url); return loaded; });
+        setConnText(JSON.stringify(connections, null, 2));
+        if (canvas && !link.size) setSize(canvas);
+        // Packaged apps say how large their text is in points.
+        const next = { ...settings, points: true, refuse: {} };
+        setSettings(next);
+        setActiveScreen(screen && loaded.names.includes(screen) ? screen : firstScreen(loaded, connections, next.user, next.params));
+        setBundle({ buffer, name, apps: others, at: which });
+        setNote(madeUp.length ? `The package does not hold the data of ${madeUp.length === 1 ? madeUp[0] : `${madeUp.length} tables`}, so ${madeUp.length === 1 ? 'it has' : 'they have'} made-up rows. Change them under the sources button.` : null);
+        setSelectedControlName(null);
+        setKept(null);
+        setBanners([]);
+        trail.current = [];
+        setAppKey(k => k + 1);
+    }, [firstScreen, link.size, settings]);
+    const tryPackage = React.useCallback(async (read: () => Promise<ArrayBuffer>, name: string, which = 0) => {
+        try { await loadPackage(await read(), name, which); setRemote(null); setStatus('ready'); }
+        catch (err) { setLoadError(`Could not open ${name}: ${err instanceof Error ? err.message : String(err)}`); }
+    }, [loadPackage]);
+
     // An app named in the link: fetch it once, on start.
-    const loadRef = React.useRef(loadFiles);
-    React.useLayoutEffect(() => { loadRef.current = loadFiles; });
+    const loadRef = React.useRef({ loadFiles, loadPackage });
+    React.useLayoutEffect(() => { loadRef.current = { loadFiles, loadPackage }; });
     React.useEffect(() => {
         if (!link.app) return;
         let cancelled = false;
-        fetchRemoteApp(link.app).then(found => {
+        fetchRemoteApp(link.app).then(async found => {
             if (cancelled) return;
             if (found.connectionsText != null) setConnText(found.connectionsText);
             if (!link.size && found.size) setSize(found.size);
             const origin = new URL(found.url).origin;
             setRemote({ url: found.url, origin, foreign: found.foreign });
-            loadRef.current(found.files, found.title, link.screen ?? found.startScreen);
+            if (found.packed) await loadRef.current.loadPackage(found.packed, found.title, 0, link.screen);
+            else loadRef.current.loadFiles(found.files, found.title, link.screen ?? found.startScreen);
             document.title = `${found.title} · Canvas App Renderer`;
             setStatus('ready');
         }).catch((err: unknown) => {
@@ -209,11 +240,12 @@ const Preview: React.FC = () => {
         e.preventDefault();
         setDragOver(false);
         try {
-            const files = await filesFromDataTransfer(e.dataTransfer);
+            const { files, packed } = await filesFromDataTransfer(e.dataTransfer);
+            if (packed) { await tryPackage(() => packed.arrayBuffer(), packed.name); return; }
             setRemote(null);
             loadFiles(files, 'dropped folder');
         } catch (err: any) { setLoadError(String(err?.message || err)); }
-    }, [loadFiles]);
+    }, [loadFiles, tryPackage]);
 
     const onPick = React.useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
         const list = Array.from(e.target.files || []);
@@ -227,6 +259,7 @@ const Preview: React.FC = () => {
     }, [loadFiles]);
 
     const declared = React.useMemo(() => declaredNames(app), [app]);
+    const controlNames = React.useMemo(() => namesOfControls(app.screens), [app.screens]);
     const active = app.screens?.[activeScreen] ?? (app.names[0] ? app.screens[app.names[0]] : null);
 
     return (
@@ -234,14 +267,20 @@ const Preview: React.FC = () => {
             <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', fontFamily: 'Segoe UI, system-ui, sans-serif' }}>
                 {!link.embed && <header style={{ height: 48, flex: '0 0 auto', background: '#11141c', color: '#e8eaed', display: 'flex', alignItems: 'center', gap: 14, padding: '0 16px', overflowX: 'auto', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
                     <strong style={{ fontSize: 14, whiteSpace: 'nowrap' }}>Canvas App Renderer</strong>
-                    <span style={{ fontSize: 12, color: '#9aa0ab' }}>{app.title}{remote && <span title={remote.url}> · from {remote.foreign ? remote.origin : 'this site'}</span>}</span>
+                    <span style={{ fontSize: 12, color: '#9aa0ab' }}><span data-app-title>{app.title}</span>{remote && <span title={remote.url}> · from {remote.foreign ? remote.origin : 'this site'}</span>}</span>
                     {app.names.length > 1 && (
                         <select
+                            aria-label="Screen"
                             value={activeScreen}
                             onChange={e => { setActiveScreen(e.target.value); setSelectedControlName(null); }}
                             style={{ background: '#1c2030', color: '#e8eaed', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 6, padding: '4px 8px', fontSize: 12 }}
                         >
                             {app.names.map(n => <option key={n} value={n}>{n}</option>)}
+                        </select>
+                    )}
+                    {bundle && bundle.apps.length > 1 && (
+                        <select aria-label="App in this package" value={bundle.at} onChange={e => void tryPackage(async () => bundle.buffer, bundle.name, Number(e.target.value))} style={{ ...inputStyle, maxWidth: 220 }}>
+                            {bundle.apps.map((n, i) => <option key={i} value={i}>{n}</option>)}
                         </select>
                     )}
                     <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -293,6 +332,15 @@ const Preview: React.FC = () => {
                             onClick={() => fileInputRef.current?.click()}
                             style={{ background: '#2563eb', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}
                         >Open app folder…</button>
+                        <button
+                            onClick={() => {
+                                const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.msapp,.zip' });
+                                input.onchange = () => { const f = input.files?.[0]; if (f) void tryPackage(() => f.arrayBuffer(), f.name); };
+                                input.click();
+                            }}
+                            title="A packaged app (.msapp), or a solution .zip that holds one"
+                            style={{ background: '#2563eb', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                        >Open package…</button>
                         <Switch
                             checked={inspect}
                             onChange={(_e, d) => { setInspect(d.checked); if (!d.checked) setSelectedControlName(null); }}
@@ -306,6 +354,10 @@ const Preview: React.FC = () => {
                     <div role="note" style={{ background: '#3b2f0b', color: '#fde68a', fontSize: 12, padding: '6px 16px' }}>
                         Preview of an app from {remote.origin}, not from this site. Do not type anything into it that you would not post publicly.
                     </div>
+                )}
+
+                {note && !link.embed && (
+                    <div role="note" style={{ background: '#1e293b', color: '#cbd5e1', fontSize: 12, padding: '6px 16px', display: 'flex', gap: 12 }}><span style={{ flex: 1 }}>{note}</span><button onClick={() => setNote(null)} aria-label="Close note" style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}>×</button></div>
                 )}
 
                 {loadError && status !== 'failed' && (
@@ -345,6 +397,7 @@ const Preview: React.FC = () => {
                                     }}
                                     onCopy={text => { navigator.clipboard?.writeText(text).catch(() => notify('The browser did not allow the copy.', 'Error')); }}
                                     onStart={app.onStart} connections={running} currentUser={settings.user} params={settings.params} declared={declared}
+                                    formulas={app.formulas} media={app.media} controlNames={controlNames} screens={app.names} activeScreen={activeScreen} size={size} title={app.title} wrapRecords={app.wrapRecords}
                                     onStore={store => { storeRef.current = store; }}
                                     onActivity={() => window.setTimeout(() => { if (storeRef.current) { setProblems([...storeRef.current.problems]); setRefused([...storeRef.current.refused]); } }, 0)}
                                 >
@@ -380,7 +433,7 @@ const Preview: React.FC = () => {
                             background: 'rgba(37,99,235,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center',
                             color: '#dbeafe', fontSize: 16, pointerEvents: 'none', zIndex: 10,
                         }}>
-                            Drop a Canvas App folder (with <code style={{ margin: '0 6px' }}>*.pa.yaml</code> files) to render it
+                            Drop a Canvas App folder (with <code style={{ margin: '0 6px' }}>*.pa.yaml</code> files) or a <code style={{ margin: '0 6px' }}>.msapp</code> package to run it
                         </div>
                     )}
 
