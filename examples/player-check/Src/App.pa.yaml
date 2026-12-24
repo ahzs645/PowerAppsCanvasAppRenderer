@@ -1,0 +1,10 @@
+App:
+  Properties:
+    StartScreen: =If(!IsBlank(Param("task")) || First(Settings).Start = "detail", DetailScreen, HomeScreen)
+    OnStart: |-
+      =// A comment, as Power Apps allows.
+      Set(varVisits, 0); /* and another */
+      Set(varHidden, 0);
+      ClearCollect(colTasks, Tasks);
+      ClearCollect(colSizes, ["Small", "Medium", "Large"]);
+      Set(varLog, "")

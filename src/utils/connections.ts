@@ -21,7 +21,7 @@
  * into one in-memory dispatcher keyed by (namespace, operationId).
  */
 
-import type { Store, DataSource, Connector, ConnectorOp, Evaluator } from './powerfx';
+import type { Store, DataSource, Connector, ConnectorOp, Evaluator, WriteKind } from './powerfx';
 
 // ----------------------------------------------------------------------------
 // Config shape (the editable "fake connections" file)
@@ -40,6 +40,8 @@ export interface DataSourceConfig {
   idKind?: 'int' | 'guid';
   /** Column -> Power Fx type name (advisory; not enforced). */
   schema?: Record<string, string>;
+  /** Writes the source turns down: true for all, or some of "create", "update", "delete". For trying what an app does without permission. */
+  refuse?: boolean | WriteKind[];
   /** Seed rows. */
   rows?: any[];
 }
@@ -191,6 +193,7 @@ export function applyConnectionsConfig(store: Store, config: ConnectionsConfig |
       datasetName: def.datasetName,
       tableName: def.tableName,
       schema: def.schema,
+      refuse: def.refuse === true ? ['create', 'update', 'delete'] : def.refuse || undefined,
     };
     store.dataSources[name] = ds;
   }

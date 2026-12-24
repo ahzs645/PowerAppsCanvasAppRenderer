@@ -1,0 +1,599 @@
+Screens:
+  HomeScreen:
+    Properties:
+      OnVisible: |-
+        =Set(varVisits, varVisits + 1)
+      OnHidden: |-
+        =Set(varHidden, varHidden + 1)
+    Children:
+      - lblWho:
+          Control: Label
+          Properties:
+            X: |-
+              =10
+            Y: |-
+              =10
+            Width: |-
+              =360
+            Height: |-
+              =24
+            Text: |-
+              =User().FullName & " / " & User().Email
+      - lblVisits:
+          Control: Label
+          Properties:
+            X: |-
+              =380
+            Y: |-
+              =10
+            Width: |-
+              =240
+            Height: |-
+              =24
+            Text: |-
+              ="Visits " & varVisits & ", left " & varHidden
+      - txtName:
+          Control: Classic/TextInput
+          Properties:
+            X: |-
+              =10
+            Y: |-
+              =40
+            Width: |-
+              =200
+            Height: |-
+              =30
+            Default: |-
+              ="start"
+            AccessibleLabel: |-
+              ="Name"
+      - lblTyped:
+          Control: Label
+          Properties:
+            X: |-
+              =220
+            Y: |-
+              =40
+            Width: |-
+              =240
+            Height: |-
+              =24
+            Text: |-
+              ="Typed: " & txtName.Text
+      - btnReset:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =470
+            Y: |-
+              =40
+            Width: |-
+              =90
+            Height: |-
+              =30
+            Text: |-
+              ="Reset"
+            OnSelect: |-
+              =Reset(txtName)
+      - btnFocus:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =570
+            Y: |-
+              =40
+            Width: |-
+              =90
+            Height: |-
+              =30
+            Text: |-
+              ="Focus"
+            OnSelect: |-
+              =SetFocus(txtName)
+      - txtNote:
+          Control: Classic/TextInput
+          Properties:
+            X: |-
+              =10
+            Y: |-
+              =75
+            Width: |-
+              =200
+            Height: |-
+              =60
+            Default: |-
+              =""
+            Mode: |-
+              =TextMode.MultiLine
+      - ddSize:
+          Control: Classic/DropDown
+          Properties:
+            X: |-
+              =220
+            Y: |-
+              =75
+            Width: |-
+              =150
+            Height: |-
+              =30
+            Items: |-
+              =colSizes
+            Default: |-
+              ="Medium"
+      - lblSize:
+          Control: Label
+          Properties:
+            X: |-
+              =380
+            Y: |-
+              =75
+            Width: |-
+              =240
+            Height: |-
+              =24
+            Text: |-
+              ="Size: " & ddSize.Selected.Value
+      - cmbTask:
+          Control: Classic/ComboBox
+          Properties:
+            X: |-
+              =220
+            Y: |-
+              =110
+            Width: |-
+              =150
+            Height: |-
+              =30
+            Items: |-
+              =Tasks
+            DisplayFields: |-
+              =["Title"]
+            SelectMultiple: |-
+              =true
+      - lblPicked:
+          Control: Label
+          Properties:
+            X: |-
+              =380
+            Y: |-
+              =110
+            Width: |-
+              =240
+            Height: |-
+              =24
+            Text: |-
+              ="Picked " & CountRows(cmbTask.SelectedItems)
+      - dtDue:
+          Control: Classic/DatePicker
+          Properties:
+            X: |-
+              =10
+            Y: |-
+              =140
+            Width: |-
+              =150
+            Height: |-
+              =30
+            DefaultDate: |-
+              =Date(2026, 1, 2)
+      - lblDue:
+          Control: Label
+          Properties:
+            X: |-
+              =170
+            Y: |-
+              =140
+            Width: |-
+              =240
+            Height: |-
+              =24
+            Text: |-
+              ="Due " & Text(dtDue.SelectedDate, "yyyy-mm-dd")
+      - tglDone:
+          Control: Classic/Toggle
+          Properties:
+            X: |-
+              =420
+            Y: |-
+              =140
+            Width: |-
+              =60
+            Height: |-
+              =30
+            Default: |-
+              =false
+      - lblDone:
+          Control: Label
+          Properties:
+            X: |-
+              =490
+            Y: |-
+              =140
+            Width: |-
+              =240
+            Height: |-
+              =24
+            Text: |-
+              =If(tglDone.Value, "Done", "Not done")
+      - galTasks:
+          Control: Gallery
+          Variant: Vertical
+          Properties:
+            X: |-
+              =10
+            Y: |-
+              =175
+            Width: |-
+              =300
+            Height: |-
+              =90
+            Items: |-
+              =Tasks
+            TemplateSize: |-
+              =30
+            OnSelect: |-
+              =Set(varLog, "gallery " & galTasks.Selected.Title)
+          Children:
+            - lblRow:
+                Control: Label
+                Properties:
+                  X: |-
+                    =0
+                  Y: |-
+                    =0
+                  Width: |-
+                    =150
+                  Height: |-
+                    =24
+                  Text: |-
+                    =ThisItem.Title
+            - lblOpen:
+                Control: Label
+                Properties:
+                  X: |-
+                    =160
+                  Y: |-
+                    =0
+                  Width: |-
+                    =100
+                  Height: |-
+                    =24
+                  Text: |-
+                    ="Open"
+                  TabIndex: |-
+                    =0
+                  FocusedBorderThickness: |-
+                    =2
+                  FocusedBorderColor: |-
+                    =RGBA(0, 0, 255, 1)
+                  OnSelect: |-
+                    =Set(varLog, "open " & galTasks.Selected.Title)
+      - lblSelected:
+          Control: Label
+          Properties:
+            X: |-
+              =320
+            Y: |-
+              =175
+            Width: |-
+              =240
+            Height: |-
+              =24
+            Text: |-
+              ="Selected " & galTasks.Selected.Title
+      - lblLog:
+          Control: Label
+          Properties:
+            X: |-
+              =320
+            Y: |-
+              =205
+            Width: |-
+              =400
+            Height: |-
+              =24
+            Text: |-
+              ="Log: " & varLog
+      - btnSave:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =10
+            Y: |-
+              =280
+            Width: |-
+              =150
+            Height: |-
+              =30
+            Text: |-
+              ="Save"
+            OnSelect: |-
+              =IfError(Patch(Tasks, First(Tasks), {Title: "Changed"}), Set(varLog, "refused: " & FirstError.Kind), Set(varLog, "saved"))
+      - btnSaveBare:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =170
+            Y: |-
+              =280
+            Width: |-
+              =150
+            Height: |-
+              =30
+            Text: |-
+              ="Save unchecked"
+            OnSelect: |-
+              =Patch(Tasks, First(Tasks), {Title: "Changed"}); Set(varLog, "went on")
+      - btnAdd:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =330
+            Y: |-
+              =280
+            Width: |-
+              =150
+            Height: |-
+              =30
+            Text: |-
+              ="Add"
+            OnSelect: |-
+              =Collect(Tasks, {Title: "New by " & User().FullName, Owner: User().Email}); Set(varLog, "rows " & CountRows(Tasks))
+      - lblFirst:
+          Control: Label
+          Properties:
+            X: |-
+              =10
+            Y: |-
+              =315
+            Width: |-
+              =240
+            Height: |-
+              =24
+            Text: |-
+              ="List: " & First(Tasks).Title
+      - lblCopy:
+          Control: Label
+          Properties:
+            X: |-
+              =260
+            Y: |-
+              =315
+            Width: |-
+              =240
+            Height: |-
+              =24
+            Text: |-
+              ="Copy: " & First(colTasks).Title
+      - lblLast:
+          Control: Label
+          Properties:
+            X: |-
+              =500
+            Y: |-
+              =315
+            Width: |-
+              =290
+            Height: |-
+              =24
+            Text: |-
+              ="Last: " & Last(Tasks).Title
+      - btnQueue:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =10
+            Y: |-
+              =345
+            Width: |-
+              =150
+            Height: |-
+              =30
+            Text: |-
+              ="Queue"
+            OnSelect: |-
+              =Set(varLog, "a"); Select(btnQueueB); Set(varLog, varLog & "c")
+      - btnQueueB:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =170
+            Y: |-
+              =345
+            Width: |-
+              =150
+            Height: |-
+              =30
+            Text: |-
+              ="Queue B"
+            OnSelect: |-
+              =Set(varLog, varLog & "b")
+      - btnNotify:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =330
+            Y: |-
+              =345
+            Width: |-
+              =150
+            Height: |-
+              =30
+            Text: |-
+              ="Notify"
+            OnSelect: |-
+              =Notify("Saved it", NotificationType.Success)
+      - btnLaunch:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =490
+            Y: |-
+              =345
+            Width: |-
+              =150
+            Height: |-
+              =30
+            Text: |-
+              ="Launch"
+            OnSelect: |-
+              =Launch("https://example.com/page", {id: 7})
+      - btnBad:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =650
+            Y: |-
+              =345
+            Width: |-
+              =130
+            Height: |-
+              =30
+            Text: |-
+              ="Bad link"
+            OnSelect: |-
+              =Launch("javascript:alert(1)")
+      - btnCopy:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =10
+            Y: |-
+              =385
+            Width: |-
+              =150
+            Height: |-
+              =30
+            Text: |-
+              ="Copy"
+            OnSelect: |-
+              =Copy("on the clipboard")
+      - btnUnknown:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =170
+            Y: |-
+              =385
+            Width: |-
+              =150
+            Height: |-
+              =30
+            Text: |-
+              ="Unknown"
+            OnSelect: |-
+              =Set(varLog, StdevP(1, 2))
+      - btnOff:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =330
+            Y: |-
+              =385
+            Width: |-
+              =150
+            Height: |-
+              =30
+            Text: |-
+              ="Off"
+            OnSelect: |-
+              =Set(varLog, "pressed")
+            DisplayMode: |-
+              =DisplayMode.Disabled
+      - btnTiny:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =490
+            Y: |-
+              =385
+            Width: |-
+              =30
+            Height: |-
+              =30
+            Text: |-
+              ="+"
+            OnSelect: |-
+              =Set(varLog, "tiny")
+      - btnGo:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =650
+            Y: |-
+              =385
+            Width: |-
+              =130
+            Height: |-
+              =30
+            Text: |-
+              ="Go"
+            OnSelect: |-
+              =Navigate(DetailScreen)
+      - lblErrors:
+          Control: Label
+          Properties:
+            X: |-
+              =10
+            Y: |-
+              =430
+            Width: |-
+              =600
+            Height: |-
+              =24
+            Text: |-
+              =Concatenate(Text(IfError(1 / 0, -1)), " ", Text(IfError(Value("x"), -2)), " ", If(IsBlank(IfError(Blank(), "blank is an error")), "blank stays blank", "wrong"), " ", If(IsError(Value("12")), "wrong", "12 is a number"))
+      - lblReads:
+          Control: Label
+          Properties:
+            X: |-
+              =10
+            Y: |-
+              =460
+            Width: |-
+              =240
+            Height: |-
+              =24
+            Text: |-
+              ="Next to " & txtName.X & ", " & lblLate.Text
+      - lblLate:
+          Control: Label
+          Properties:
+            X: |-
+              =10
+            Y: |-
+              =490
+            Width: |-
+              =240
+            Height: |-
+              =24
+            Text: |-
+              ="late"
+      - lblUnset:
+          Control: Label
+          Properties:
+            X: |-
+              =10
+            Y: |-
+              =520
+            Width: |-
+              =240
+            Height: |-
+              =24
+            Text: |-
+              ="Unset: " & Coalesce(varLater.Name, "blank")
+      - btnLater:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =260
+            Y: |-
+              =520
+            Width: |-
+              =150
+            Height: |-
+              =30
+            Text: |-
+              ="Set it"
+            OnSelect: |-
+              =Set(varLater, {Name: "set"})

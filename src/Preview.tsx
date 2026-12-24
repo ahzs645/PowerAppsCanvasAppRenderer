@@ -1,10 +1,14 @@
 import React from 'react';
 import { FluentProvider, webLightTheme, Switch } from '@fluentui/react-components';
 import { PowerFxProvider } from './context/PowerFxContext';
+import { startScreenOf, type PlayerUser } from './utils/run';
+import { TextScaleContext, POINTS } from './context/TextScaleContext';
+import { RunPanel, ProblemsPanel, type RunSettings } from './components/RunPanels';
+import type { Store } from './utils/powerfx';
 import { InspectContext } from './context/InspectContext';
 import ControlMapper from './components/ControlMapper';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { parsePowerYAML, extractOnStart, loadAppFromFiles, type LoadedApp } from './utils/parser';
+import { parsePowerYAML, extractOnStart, declaredNames, loadAppFromFiles, type LoadedApp } from './utils/parser';
 import { parseConnectionsConfig, type ConnectionsConfig } from './utils/connections';
 import defaultYaml from './default.yaml?raw';
 import defaultConnections from './default-connections.json';
@@ -92,6 +96,48 @@ const Preview: React.FC = () => {
         cn: connConfig?.connectorResponses ? Object.keys(connConfig.connectorResponses).length : 0,
     }), [connConfig]);
 
+    // Who runs the app, with which link, and what goes wrong. See components/RunPanels.tsx.
+    const [settings, setSettings] = React.useState<RunSettings>({ user: link.user, params: link.params, refuse: {}, points: link.points });
+    const [panel, setPanel] = React.useState<'run' | 'problems' | null>(null);
+    const [banners, setBanners] = React.useState<{ id: number; text: string; type: string }[]>([]);
+    const bannerId = React.useRef(0);
+    const storeRef = React.useRef<Store | null>(null);
+    const [problems, setProblems] = React.useState<[string, number][]>([]);
+    const [refused, setRefused] = React.useState<Store['refused']>([]);
+    const trail = React.useRef<string[]>([]); // the screens Back() returns to
+    // The data the app has now, when it starts again with it. Null: start from the fake connections.
+    const [kept, setKept] = React.useState<Record<string, any[]> | null>(null);
+    const running = React.useMemo<ConnectionsConfig | null>(() => {
+        if (!connConfig?.dataSources) return connConfig;
+        const dataSources = Object.fromEntries(Object.entries(connConfig.dataSources).map(([name, def]) => [name, {
+            ...def, ...(kept?.[name] ? { rows: kept[name] } : {}), ...(settings.refuse[name]?.length ? { refuse: settings.refuse[name] } : {}),
+        }]));
+        return { ...connConfig, dataSources };
+    }, [connConfig, kept, settings.refuse]);
+
+    const firstScreen = React.useCallback((loaded: LoadedApp, connections: ConnectionsConfig | null, user: PlayerUser | null, params: Record<string, string>) =>
+        (loaded.startFormula && startScreenOf(loaded.startFormula, loaded.names, connections, user, params)) || loaded.startScreen || loaded.names[0], []);
+
+    const notify = React.useCallback((text: string, type = 'NotificationType.Information', timeout = 10000) => {
+        const id = ++bannerId.current;
+        setBanners(all => [...all.slice(-3), { id, text, type: type.replace(/^NotificationType\./, '') }]);
+        if (timeout > 0) window.setTimeout(() => setBanners(all => all.filter(b => b.id !== id)), timeout);
+    }, []);
+
+    /** Runs the app from the start, as another person or with another link, on the data it has now or on fresh data. */
+    const restart = React.useCallback((next: RunSettings, keepData: boolean) => {
+        const sources = storeRef.current?.dataSources;
+        const rows = keepData && sources ? Object.fromEntries(Object.entries(sources).map(([name, ds]) => [name, JSON.parse(JSON.stringify(ds.rows))])) : null;
+        const connections = connConfig && rows ? { ...connConfig, dataSources: Object.fromEntries(Object.entries(connConfig.dataSources ?? {}).map(([name, def]) => [name, { ...def, rows: rows[name] ?? def.rows }])) } : connConfig;
+        setSettings(next);
+        setKept(rows);
+        setBanners([]);
+        trail.current = [];
+        setActiveScreen(firstScreen(app, connections, next.user, next.params));
+        setSelectedControlName(null);
+        setAppKey(k => k + 1);
+    }, [app, connConfig, firstScreen]);
+
     const [size, setSize] = React.useState<Size>(link.size ?? { w: 1366, h: 768 });
     const [zoom, setZoom] = React.useState<'fit' | number>('fit');
     const [avail, setAvail] = React.useState({ w: 1200, h: 700 });
@@ -118,12 +164,18 @@ const Preview: React.FC = () => {
         if (!loaded.names.length) { setLoadError('No screens found in those .pa.yaml files.'); return; }
         setLoadError(null);
         setApp({ ...loaded, title });
-        setActiveScreen(screen && loaded.names.includes(screen) ? screen : (loaded.startScreen || loaded.names[0]));
+        const connections = connFile ? parseConnectionsConfig(connFile.text) : connConfig;
+        setActiveScreen(screen && loaded.names.includes(screen) ? screen : firstScreen(loaded, connections, settings.user, settings.params));
         setSelectedControlName(null);
+        setKept(null);
+        setBanners([]);
+        trail.current = [];
         setAppKey(k => k + 1);
-    }, []);
+    }, [connConfig, firstScreen, settings.user, settings.params]);
 
     // An app named in the link: fetch it once, on start.
+    const loadRef = React.useRef(loadFiles);
+    React.useLayoutEffect(() => { loadRef.current = loadFiles; });
     React.useEffect(() => {
         if (!link.app) return;
         let cancelled = false;
@@ -133,7 +185,7 @@ const Preview: React.FC = () => {
             if (!link.size && found.size) setSize(found.size);
             const origin = new URL(found.url).origin;
             setRemote({ url: found.url, origin, foreign: found.foreign });
-            loadFiles(found.files, found.title, link.screen ?? found.startScreen);
+            loadRef.current(found.files, found.title, link.screen ?? found.startScreen);
             document.title = `${found.title} · Canvas App Renderer`;
             setStatus('ready');
         }).catch((err: unknown) => {
@@ -142,7 +194,7 @@ const Preview: React.FC = () => {
             setStatus('failed');
         });
         return () => { cancelled = true; };
-    }, [link, loadFiles]);
+    }, [link]);
 
     // Keep the open screen in the address, so a link can point at it.
     React.useEffect(() => {
@@ -174,13 +226,14 @@ const Preview: React.FC = () => {
         e.target.value = '';
     }, [loadFiles]);
 
+    const declared = React.useMemo(() => declaredNames(app), [app]);
     const active = app.screens?.[activeScreen] ?? (app.names[0] ? app.screens[app.names[0]] : null);
 
     return (
         <FluentProvider theme={webLightTheme} style={{ height: '100vh', background: '#1f2430' }}>
             <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', fontFamily: 'Segoe UI, system-ui, sans-serif' }}>
-                {!link.embed && <header style={{ height: 48, flex: '0 0 auto', background: '#11141c', color: '#e8eaed', display: 'flex', alignItems: 'center', gap: 14, padding: '0 16px', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
-                    <strong style={{ fontSize: 14 }}>Canvas App Renderer</strong>
+                {!link.embed && <header style={{ height: 48, flex: '0 0 auto', background: '#11141c', color: '#e8eaed', display: 'flex', alignItems: 'center', gap: 14, padding: '0 16px', overflowX: 'auto', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+                    <strong style={{ fontSize: 14, whiteSpace: 'nowrap' }}>Canvas App Renderer</strong>
                     <span style={{ fontSize: 12, color: '#9aa0ab' }}>{app.title}{remote && <span title={remote.url}> · from {remote.foreign ? remote.origin : 'this site'}</span>}</span>
                     {app.names.length > 1 && (
                         <select
@@ -222,18 +275,28 @@ const Preview: React.FC = () => {
                             {ZOOM_OPTIONS.map(z => <option key={z.label} value={String(z.value)}>{z.label}{z.value === 'fit' ? ` (${Math.round(scale * 100)}%)` : ''}</option>)}
                         </select>
                         <button
+                            onClick={() => setPanel(p => (p === 'run' ? null : 'run'))}
+                            title="Who runs the app, the link that opened it, and which saves are refused"
+                            style={{ background: panel === 'run' ? '#0f766e' : '#1c2030', color: '#cbd0d8', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 6, padding: '6px 10px', fontSize: 12, cursor: 'pointer', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                        >Run as {settings.user?.fullName || 'Mock User'}</button>
+                        <button
+                            onClick={() => setPanel(p => (p === 'problems' ? null : 'problems'))}
+                            title="What this renderer could not do for the app"
+                            style={{ background: panel === 'problems' ? '#0f766e' : '#1c2030', color: problems.length ? '#fde68a' : '#cbd0d8', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 6, padding: '6px 10px', fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                        >{problems.length} problem{problems.length === 1 ? '' : 's'}</button>
+                        <button
                             onClick={() => setShowConn(s => !s)}
                             title="Edit fake connections & data sources"
-                            style={{ background: showConn ? '#0f766e' : '#1c2030', color: '#cbd0d8', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 6, padding: '6px 10px', fontSize: 12, cursor: 'pointer' }}
+                            style={{ background: showConn ? '#0f766e' : '#1c2030', color: '#cbd0d8', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 6, padding: '6px 10px', fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}
                         >🔌 {connStats.ds} source{connStats.ds === 1 ? '' : 's'}</button>
                         <button
                             onClick={() => fileInputRef.current?.click()}
-                            style={{ background: '#2563eb', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontSize: 12, cursor: 'pointer' }}
+                            style={{ background: '#2563eb', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}
                         >Open app folder…</button>
                         <Switch
                             checked={inspect}
                             onChange={(_e, d) => { setInspect(d.checked); if (!d.checked) setSelectedControlName(null); }}
-                            label={<span style={{ color: '#cbd0d8', fontSize: 12 }}>Editor focus</span>}
+                            label={<span style={{ color: '#cbd0d8', fontSize: 12, whiteSpace: 'nowrap' }}>Editor focus</span>}
                         />
                     </div>
                     <input ref={fileInputRef} type="file" multiple style={{ display: 'none' }} onChange={onPick} {...({ webkitdirectory: '', directory: '' } as any)} />
@@ -265,12 +328,26 @@ const Preview: React.FC = () => {
                     {status === 'ready' && <InspectContext.Provider value={inspect}>
                         {/* Outer reserves the scaled footprint; inner renders at true size and is transform-scaled. */}
                         <div style={{ width: size.w * scale, height: size.h * scale, flex: '0 0 auto' }}>
-                            <div style={{
+                            <TextScaleContext.Provider value={settings.points ? POINTS : 1}><div style={{
                                 width: size.w, height: size.h, position: 'relative', overflow: 'hidden',
                                 background: '#fff', boxShadow: '0 8px 40px rgba(0,0,0,0.5)',
                                 transform: `scale(${scale})`, transformOrigin: 'top left',
                             }}>
-                                <PowerFxProvider key={appKey} onNavigate={s => { if (s && app.screens?.[s]) setActiveScreen(s); }} onNotify={m => console.log('[Notify]', m)} onStart={app.onStart} connections={connConfig}>
+                                <PowerFxProvider key={appKey} 
+                                    onNavigate={s => { if (s && app.screens?.[s] && s !== activeScreen) { trail.current.push(activeScreen); setActiveScreen(s); } }}
+                                    onBack={() => { const s = trail.current.pop(); if (s) setActiveScreen(s); }}
+                                    onNotify={notify}
+                                    onLaunch={(url, target) => {
+                                        let address: URL | null = null;
+                                        try { address = new URL(url); } catch { /* not an address */ }
+                                        if (!address || !/^(https?|mailto|tel|msteams):$/.test(address.protocol)) { notify(`Launch() was given "${url}", which is not a web address.`, 'Error'); return; }
+                                        window.open(address.href, /replace/i.test(target ?? '') ? '_self' : '_blank', 'noopener,noreferrer');
+                                    }}
+                                    onCopy={text => { navigator.clipboard?.writeText(text).catch(() => notify('The browser did not allow the copy.', 'Error')); }}
+                                    onStart={app.onStart} connections={running} currentUser={settings.user} params={settings.params} declared={declared}
+                                    onStore={store => { storeRef.current = store; }}
+                                    onActivity={() => window.setTimeout(() => { if (storeRef.current) { setProblems([...storeRef.current.problems]); setRefused([...storeRef.current.refused]); } }, 0)}
+                                >
                                     <ErrorBoundary resetKey={`${appKey}:${activeScreen}`}>
                                         {active && (
                                             <ControlMapper
@@ -281,7 +358,19 @@ const Preview: React.FC = () => {
                                         )}
                                     </ErrorBoundary>
                                 </PowerFxProvider>
-                            </div>
+                                {/* Notify() and errors nothing handled, over the top of the app as in Power Apps. */}
+                                <div style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2000 }}>
+                                    {banners.map(b => (
+                                        <div key={b.id} role={b.type === 'Error' ? 'alert' : 'status'} data-notification={b.type} style={{
+                                            display: 'flex', alignItems: 'center', gap: 12, padding: '8px 14px', fontSize: 14, color: '#242424', borderBottom: '1px solid rgba(0,0,0,0.15)',
+                                            background: { Error: '#fde7e9', Warning: '#fff4ce', Success: '#dff6dd' }[b.type] ?? '#f3f2f1',
+                                        }}>
+                                            <span style={{ flex: 1 }}>{b.text}</span>
+                                            <button aria-label="Close message" onClick={() => setBanners(all => all.filter(x => x.id !== b.id))} style={{ background: 'transparent', border: 'none', fontSize: 16, cursor: 'pointer' }}>×</button>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div></TextScaleContext.Provider>
                         </div>
                     </InspectContext.Provider>}
 
@@ -295,14 +384,19 @@ const Preview: React.FC = () => {
                         </div>
                     )}
 
+                    {panel === 'run' && (
+                        <RunPanel key={appKey} settings={settings} sources={Object.keys(connConfig?.dataSources ?? {})} onClose={() => setPanel(null)} onRun={restart} />
+                    )}
+                    {panel === 'problems' && <ProblemsPanel problems={problems} refused={refused} onClose={() => setPanel(null)} />}
+
                     {showConn && (
                         <ConnectionsPanel
                             text={connText}
                             valid={connConfig != null}
                             stats={connStats}
                             onClose={() => setShowConn(false)}
-                            onApply={t => { setConnText(t); setAppKey(k => k + 1); }}
-                            onReset={() => { setConnText(DEFAULT_CONN_TEXT); setAppKey(k => k + 1); }}
+                            onApply={t => { setConnText(t); setKept(null); setAppKey(k => k + 1); }}
+                            onReset={() => { setConnText(DEFAULT_CONN_TEXT); setKept(null); setAppKey(k => k + 1); }}
                         />
                     )}
                 </div>

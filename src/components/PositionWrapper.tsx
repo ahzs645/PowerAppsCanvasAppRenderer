@@ -15,6 +15,14 @@ interface PositionWrapperProps {
     onSelect?: (name: string) => void;
     onContextMenu?: (e: React.MouseEvent, name: string) => void;
     isParentAutoLayout?: boolean;
+    /** AccessibleLabel and Tooltip. */
+    label?: string;
+    tooltip?: string;
+    /** Set for something other than a button or an input that can be pressed. */
+    tabIndex?: number;
+    focusRing?: string;
+    /** The control has an OnSelect formula. */
+    pressable?: boolean;
     children: React.ReactNode;
 }
 
@@ -32,10 +40,17 @@ const PositionWrapper: React.FC<PositionWrapperProps> = ({
     onSelect,
     onContextMenu,
     isParentAutoLayout,
+    label,
+    tooltip,
+    tabIndex,
+    focusRing,
+    pressable,
     children
 }) => {
     const [isHovered, setIsHovered] = React.useState(false);
+    const [focused, setFocused] = React.useState(false);
     const inspect = useInspect();
+    const reachable = tabIndex !== undefined && tabIndex >= 0 && !inspect;
 
     // Simple conversion: if it's a number, add px. If it's a string (like a formula), we'll deal with it later.
     const style: React.CSSProperties = {
@@ -52,6 +67,8 @@ const PositionWrapper: React.FC<PositionWrapperProps> = ({
         overflow: 'hidden',
     };
 
+    if (focused && focusRing) { style.outline = focusRing; style.outlineOffset = '-2px'; }
+
     // Editor-focus chrome (hover dashed outline, selection highlight). Only when inspect mode is on.
     if (inspect) {
         style.zIndex = isSelected ? 1001 : (isHighlighted || isHovered ? 1000 : undefined);
@@ -67,6 +84,14 @@ const PositionWrapper: React.FC<PositionWrapperProps> = ({
         <div
             style={style}
             data-control-name={name}
+            data-on-select={pressable ? '' : undefined}
+            title={tooltip || undefined}
+            aria-label={label || undefined}
+            role={reachable ? 'button' : undefined}
+            tabIndex={reachable ? 0 : undefined}
+            onFocus={reachable ? e => { if (e.target === e.currentTarget && e.currentTarget.matches(':focus-visible')) setFocused(true); } : undefined}
+            onBlur={reachable ? () => setFocused(false) : undefined}
+            onKeyDown={reachable ? e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); (e.currentTarget.firstElementChild as HTMLElement | null)?.click(); } } : undefined}
             onMouseEnter={inspect ? () => setIsHovered(true) : undefined}
             onMouseLeave={inspect ? () => setIsHovered(false) : undefined}
             onContextMenu={inspect ? (e) => {

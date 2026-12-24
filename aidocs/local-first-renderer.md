@@ -101,6 +101,7 @@ into one in-memory dispatcher** keyed by name/namespace — no network, no auth.
 | `Patch(DS, existingRow, {…})` | matches on `primaryKey`, merges changes |
 | `Collect` / `ClearCollect` / `Remove` / `RemoveIf` / `UpdateIf` / `Clear` | mutate `rows` in place |
 | `Defaults(DS)` | blank record from `schema` (PK left blank) |
+| Any of those writes, with `"refuse": true` on the data source, or a list such as `"refuse": ["update"]` (`create`, `update`, `delete`) | turned down: nothing changes, the formula carries on, and a banner shows unless `IfError` handles it |
 | `DateTime` columns | coerced to real `Date` objects so `Text()`/date funcs format them |
 
 ### Built-in connectors (always present, no config needed)
@@ -130,12 +131,19 @@ Confirmed present in the real build and **added in this change**: `Now`, `Today`
 `Sequence`, `AddColumns`, `DropColumns`, `RenameColumns`, `ShowColumns`,
 `Distinct`, `Search`, `IfError`, `Defaults`, `DataSourceInfo`.
 
+**Added since**: `Param`, `Launch` (with parameters), `Copy`, `Concurrent`, `Update`, bulk `Patch`, `Reset`, `SetFocus`, `Language`, `Error`,
+`IsError`, `IsBlankOrError`, `Notify` with a type and a timeout, `//` and `/* */` comments, `[1, 2]` tables and `[@Name]`. `IfError` sees
+real errors, such as `1/0`, `Value("x")` and a refused save. `Select()` is queued, as in Power Apps. A formula that reads a control
+is worked out again when the control changes. `OnVisible` and `OnHidden` run each time a screen opens or closes, and `App.StartScreen` can be a formula.
+
+A function that is not known gives blank and is listed under **N problems** in the toolbar.
+
 **Still missing** (prioritized for later):
 | Priority | Functions |
 | --- | --- |
-| High | `Match` / `MatchAll` (return groups), `GroupBy` / `Ungroup`, `Concurrent`, `SubmitForm` / `EditForm` / `NewForm` / `ResetForm` / `ViewForm` (real form lifecycle), `SaveData` / `LoadData` / `ClearData` (localStorage) |
+| High | `Match` / `MatchAll` (return groups), `GroupBy` / `Ungroup`, `SubmitForm` / `EditForm` / `NewForm` / `ResetForm` / `ViewForm` (real form lifecycle), `SaveData` / `LoadData` / `ClearData` (localStorage) |
 | Medium | `WeekNum` / `ISOWeekNum` / `EDate` / `EOMonth` / `TimeZoneOffset`, `Sin/Cos/Tan/…`, `Degrees`/`Radians`, `Decimal`/`Float`/`Hex2Dec`/`Dec2Hex`, `IsType`/`AsType`, `Relate`/`Unrelate`, `Errors`/`Validate`, `ColorFade` (real), `Shuffle`, `Choices` |
-| Low | `Print`, `Copy`, `Download`, `Exit`, `Param`, `RequestHide`, `Confirm`, `StdevP`/`VarP`, AI/device signals |
+| Low | `Print`, `Download`, `Exit`, `RequestHide`, `Confirm`, `StdevP`/`VarP`, AI/device signals |
 
 ---
 
@@ -145,6 +153,9 @@ Has today: `label/text`, `button`, `textinput`, `icon`, `toggle/checkbox`,
 `image`, `gallery`, `datepicker`, `rectangle`, `circle`, `groupcontainer`,
 `dropdown`, `combobox`, `form/editform`, `typeddatacard`, `screen`,
 `canvascomponent`. Everything else renders a dashed placeholder.
+
+`dropdown`, `combobox`, `datepicker` and multi-line `textinput` take input and can be read by other formulas; `Gallery.Selected` works;
+`DisplayMode.Disabled` disables; and the keyboard, `Tooltip` and `AccessibleLabel` work.
 
 **Highest-value missing controls** (common in real classic apps):
 | Priority | Controls |
@@ -195,8 +206,7 @@ backend provides. For our **own** local renderer almost all of it is unnecessary
 
 ## 8. Identity / locale gaps
 
-- `User()` is faked from the current user (or a mock). **`User().Image`,
-  `Language()`, and currency/date locale have no source even in the real capture**
+- `User()` is the mock user, or whoever is chosen under **Run as …** or with `user=` in the link. **`User().Image` and currency/date locale have no source even in the real capture**
   and must be supplied as static config. Default `en-US`; make configurable.
 
 ---
@@ -225,7 +235,7 @@ backend provides. For our **own** local renderer almost all of it is unnecessary
 3. **High-value controls** — Data table, HTML text, Slider, Radio, List box,
    Number input; then charts.
 4. **`SaveData/LoadData`** on `localStorage` + remaining string/date/table funcs
-   (`GroupBy/Ungroup`, `Match/MatchAll`, `Concurrent`).
+   (`GroupBy/Ungroup`, `Match/MatchAll`).
 5. **Theme + enums** — load app theme; expose `Color.*`/`Font.*`/`Align.*`.
 6. **Auto-register data sources from `.pa.yaml`** (merge with seed rows) and
    optionally **import connector swagger** to auto-stub connector operations.

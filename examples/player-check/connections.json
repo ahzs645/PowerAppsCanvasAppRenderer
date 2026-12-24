@@ -1,0 +1,6 @@
+{
+  "dataSources": {
+    "Tasks": { "primaryKey": "ID", "schema": { "ID": "Number", "Title": "Text", "Owner": "Text" }, "rows": [ { "ID": 1, "Title": "First", "Owner": "ada@example.com" }, { "ID": 2, "Title": "Second", "Owner": "alan@example.com" } ] },
+    "Settings": { "primaryKey": "ID", "schema": { "ID": "Number", "Start": "Text" }, "rows": [ { "ID": 1, "Start": "home" } ] }
+  }
+}

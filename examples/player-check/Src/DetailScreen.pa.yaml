@@ -1,0 +1,49 @@
+Screens:
+  DetailScreen:
+    Properties:
+      OnVisible: |-
+        =Set(varOpened, true)
+    Children:
+      - lblTask:
+          Control: Label
+          Properties:
+            X: |-
+              =10
+            Y: |-
+              =10
+            Width: |-
+              =400
+            Height: |-
+              =24
+            Text: |-
+              ="Task " & Coalesce(LookUp(Tasks, ID = Value(Param("task"))).Title, "none")
+      - btnBack:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =10
+            Y: |-
+              =40
+            Width: |-
+              =150
+            Height: |-
+              =30
+            Text: |-
+              ="Back"
+            OnSelect: |-
+              =Back()
+      - btnRead:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =170
+            Y: |-
+              =40
+            Width: |-
+              =150
+            Height: |-
+              =30
+            Text: |-
+              ="Read"
+            OnSelect: |-
+              =Set(varRead, true)

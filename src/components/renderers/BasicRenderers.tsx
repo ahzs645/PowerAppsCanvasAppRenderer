@@ -1,5 +1,7 @@
 import React from 'react';
-import { Text, Button as FluentButton, Input, Dropdown, Option } from '@fluentui/react-components';
+import { Button as FluentButton, Input, Textarea, Dropdown, Option } from '@fluentui/react-components';
+import { useTextScale } from '../../context/TextScaleContext';
+import { choicesOf, choiceText, defaultChoice, defaultChoices } from '../../utils/choices';
 import {
     AddCircleRegular,
     AddRegular,
@@ -29,7 +31,6 @@ import {
     BuildingShopRegular,
     CalculatorRegular,
     CalendarLtrRegular,
-    CalendarMonthRegular,
     CalendarRegular,
     CameraRegular,
     CaretDownRegular,
@@ -465,68 +466,70 @@ export const toDisplay = (v: any): string => {
     return String(v);
 };
 
-export const DropdownRenderer: React.FC<{ props: any }> = ({ props }) => (
-    <Dropdown
-        placeholder={typeof props.Default === 'string' ? props.Default : 'Select...'}
-        style={{
-            width: '100%',
-            height: '100%',
-            minWidth: 0, // Override FluentUI default
-        }}
-        button={{
-            style: {
-                backgroundColor: props.Fill || 'white',
-                border: (props.BorderThickness > 0 && props.BorderColor) ? `${props.BorderThickness}px solid ${props.BorderColor}` : '1px solid #ccc',
-                color: props.Color || 'black',
-            }
-        }}
-    >
-        {/* Placeholder options as we might not have Items yet */}
-        <Option>Option 1</Option>
-        <Option>Option 2</Option>
-    </Dropdown>
-);
+/** DisplayMode arrives as Disabled or as DisplayMode.Disabled. */
+const isOff = (props: any) => /disabled|view/i.test(String(props.DisplayMode ?? ''));
 
-export const ComboboxRenderer: React.FC<{ props: any }> = ({ props }) => {
-    const isDisabled = props.DisplayMode === 'Disabled' || props.DisplayMode === 'View';
-
-    // Simplistic handling of DefaultSelectedItems: assume it might be an array or string
-    // Since we don't have real items, we can't really select them, but we can try to show something.
-    // Basic styling
+/** Drop down and combo box: one list of the rows in Items. */
+const ChoiceRenderer: React.FC<{ props: any; combo?: boolean }> = ({ props, combo }) => {
+    const textScale = useTextScale();
+    const rows = choicesOf(props);
+    const start = combo ? defaultChoices(props) : [defaultChoice(props)].filter(row => row != null);
+    const startText = start.map(row => choiceText(row, props)).join('\n');
+    const chosen: any[] = props._live?.SelectedItems ?? (props._live && 'Selected' in props._live ? [props._live.Selected].filter(row => row != null) : null);
+    const [local, setLocal] = React.useState<any[] | null>(chosen ?? null);
+    // Reset() or another Default puts the first choice back.
+    const key = `${props._resets}\n${startText}`;
+    const lastKey = React.useRef(key);
+    React.useEffect(() => { if (lastKey.current !== key) { lastKey.current = key; setLocal(null); props._setLive?.(null); } /* eslint-disable-next-line */ }, [key]);
+    const current = local ?? start;
+    const texts = current.map(row => choiceText(row, props));
+    const many = Boolean(combo && props.SelectMultiple !== false && props.SelectMultiple !== 'false');
     return (
         <div style={{ width: '100%', height: '100%' }} title={props.Tooltip}>
             <Dropdown
-                placeholder={typeof props.Default === 'string' ? props.Default : 'Select...'}
-                multiselect={props.SelectMultiple}
-                disabled={isDisabled}
-                style={{
-                    width: '100%',
-                    height: '100%',
-                    minWidth: 0,
+                placeholder={props.InputTextPlaceholder || props.HintText || (combo ? 'Find items' : '')}
+                multiselect={many}
+                disabled={isOff(props)}
+                value={texts.join(', ')}
+                selectedOptions={texts}
+                onOptionSelect={(_e, data) => {
+                    const next = rows.filter(row => data.selectedOptions.includes(choiceText(row, props)));
+                    const last = next[next.length - 1] ?? null;
+                    const live = combo ? { Selected: last, SelectedItems: next } : { Selected: last, SelectedText: { Value: choiceText(last, props) } };
+                    setLocal(next);
+                    props._setLive?.(live);
+                    const formula = props.OnChange || props.OnSelect;
+                    if (formula && props._onAction) props._onAction(formula, props._itemContext, { ...props, ...live });
                 }}
+                style={{ width: '100%', height: '100%', minWidth: 0 }}
                 button={{
                     style: {
                         backgroundColor: props.Fill || 'white',
                         border: (props.BorderThickness > 0 && props.BorderColor) ? `${props.BorderThickness}px solid ${props.BorderColor}` : '1px solid #ccc',
                         color: props.Color || 'black',
                         fontFamily: props.Font,
-                        paddingLeft: props.PaddingLeft ? `${props.PaddingLeft}px` : undefined
+                        fontSize: props.Size ? `${Number(props.Size) * textScale}px` : undefined,
+                        paddingLeft: props.PaddingLeft ? `${props.PaddingLeft}px` : undefined,
                     }
                 }}
             >
-                <Option>Option 1</Option>
-                <Option>Option 2</Option>
+                {rows.map((row, i) => <Option key={i} value={choiceText(row, props)}>{choiceText(row, props)}</Option>)}
             </Dropdown>
         </div>
     );
 };
 
+export const DropdownRenderer: React.FC<{ props: any }> = ({ props }) => <ChoiceRenderer props={props} />;
+
+export const ComboboxRenderer: React.FC<{ props: any }> = ({ props }) => <ChoiceRenderer props={props} combo />;
+
 export const LabelRenderer: React.FC<{ props: any }> = ({ props }) => {
+    const textScale = useTextScale();
     const textAlign = textAlignOf(props.Align);
     const justifyContent = vAlignOf(props.VerticalAlign);
     // AutoHeight (or Wrap) lets text wrap; otherwise clamp to one clipped line.
     const wrap = props.AutoHeight === true || props.AutoHeight === 'true' || props.Wrap === true;
-    const fontSize = Number(props.Size) || 14;
+    const fontSize = (Number(props.Size) || 14) * textScale;
 
     return (
         <div
@@ -571,6 +574,7 @@ export const LabelRenderer: React.FC<{ props: any }> = ({ props }) => {
 };
 
 export const ButtonRenderer: React.FC<{ props: any }> = ({ props }) => {
+    const textScale = useTextScale();
     const [isHovered, setIsHovered] = React.useState(false);
     const [isPressed, setIsPressed] = React.useState(false);
 
@@ -594,7 +598,7 @@ export const ButtonRenderer: React.FC<{ props: any }> = ({ props }) => {
     const iconName = props.Icon?.toLowerCase();
     const IconComponent = iconName ? (ICON_MAP[iconName] || ICON_MAP[iconName.replace('icon.', '')] || StarRegular) : null;
 
-    const fontSize = props.FontSize || (props.Size ? props.Size * 2 : 14);
+    const fontSize = (Number(props.FontSize ?? props.Size) || 14) * textScale;
     const fontWeight = (props.Weight || props.FontWeight)?.toLowerCase().includes('bold') ? 'bold' : ((props.Weight || props.FontWeight)?.toLowerCase().includes('semibold') ? '600' : 'normal');
 
     // Appearance mapping
@@ -606,10 +610,11 @@ export const ButtonRenderer: React.FC<{ props: any }> = ({ props }) => {
                     (appStr.includes('primary') ? 'primary' :
                         (effectiveFill === 'transparent' || effectiveFill === undefined ? 'transparent' : 'primary')))));
 
-    const isDisabled = props.DisplayMode === 'Disabled' || props.DisplayMode === 'View';
+    const isDisabled = isOff(props);
 
     return (
         <FluentButton
+            aria-label={typeof props.AccessibleLabel === 'string' && props.AccessibleLabel ? props.AccessibleLabel : undefined}
             appearance={appearance as any}
             disabled={isDisabled}
             onMouseEnter={() => !isDisabled && setIsHovered(true)}
@@ -628,7 +633,8 @@ export const ButtonRenderer: React.FC<{ props: any }> = ({ props }) => {
                 backgroundColor: !isDisabled ? (effectiveFill !== 'transparent' ? effectiveFill : undefined) : props.DisabledFill,
                 color: !isDisabled ? (effectiveColor || undefined) : props.DisabledColor,
                 border: (props.BorderThickness > 0 && effectiveBorderColor) ? `${props.BorderThickness}px solid ${isDisabled ? props.DisabledBorderColor || effectiveBorderColor : effectiveBorderColor}` : 'none',
-                fontSize: typeof fontSize === 'number' ? `${fontSize}px` : fontSize,
+                fontSize: `${fontSize}px`,
+                minWidth: 0, // Fluent keeps a button at 96px or more, and a narrower one was cut off
                 fontWeight: fontWeight as any,
                 fontFamily: props.Font,
                 borderTopLeftRadius: props.RadiusTopLeft ? `${props.RadiusTopLeft}px` : (props.BorderRadius ? `${props.BorderRadius}px` : undefined),
@@ -651,32 +657,39 @@ export const ButtonRenderer: React.FC<{ props: any }> = ({ props }) => {
 // ... (LabelRenderer, ButtonRenderer)
 
 export const TextInputRenderer: React.FC<{ props: any }> = ({ props }) => {
+    const textScale = useTextScale();
     const initial = props.Value != null ? String(props.Value) : (props.Default != null ? String(props.Default) : '');
-    const [value, setValue] = React.useState(initial);
-    React.useEffect(() => { setValue(initial); /* eslint-disable-next-line */ }, [initial]);
-    const isDisabled = props.DisplayMode === 'Disabled' || props.DisplayMode === 'View';
-    const fontSize = Number(props.Size) || 14;
+    // What was typed stays while another screen is open, until Default changes.
+    const [value, setValue] = React.useState(props._live?._from === initial ? String(props._live.Text) : initial);
+    const key = `${props._resets}\n${initial}`;
+    const lastKey = React.useRef(key);
+    React.useEffect(() => { if (lastKey.current !== key) { lastKey.current = key; setValue(initial); props._setLive?.(null); } /* eslint-disable-next-line */ }, [key]);
+    const shared = {
+        value,
+        placeholder: props.Placeholder || props.HintText || '',
+        disabled: isOff(props),
+        'aria-label': typeof props.AccessibleLabel === 'string' ? props.AccessibleLabel : undefined,
+        onChange: (_e: any, data: { value: string }) => {
+            setValue(data.value);
+            const acts = Boolean(props.OnChange && props._onAction);
+            props._setLive?.({ Text: data.value, _from: initial }, acts); // the formula draws the screen again
+            if (acts) props._onAction(props.OnChange, props._itemContext, { ...props, Text: data.value });
+        },
+        style: {
+            width: '100%',
+            height: '100%',
+            backgroundColor: props.Fill || '#fff',
+            color: props.Color,
+            fontFamily: props.Font,
+            fontSize: `${(Number(props.Size) || 14) * textScale}px`,
+        },
+    };
 
     return (
         <div style={{ width: '100%', height: '100%' }} title={props.Tooltip}>
-            <Input
-                value={value}
-                placeholder={props.Placeholder || props.HintText || ''}
-                disabled={isDisabled}
-                appearance="outline"
-                onChange={(_e, data) => {
-                    setValue(data.value);
-                    if (props.OnChange && props._onAction) props._onAction(props.OnChange, props._itemContext, { ...props, Text: data.value });
-                }}
-                style={{
-                    width: '100%',
-                    height: '100%',
-                    backgroundColor: props.Fill || '#fff',
-                    color: props.Color,
-                    fontFamily: props.Font,
-                    fontSize: `${fontSize}px`,
-                }}
-            />
+            {/multiline/i.test(String(props.Mode ?? ''))
+                ? <Textarea {...shared} resize="none" textarea={{ style: { height: '100%', maxHeight: 'none', fontSize: 'inherit' } }} />
+                : <Input {...shared} appearance="outline" type={/password/i.test(String(props.Mode ?? '')) ? 'password' : 'text'} />}
         </div>
     );
 };
@@ -780,36 +793,45 @@ export const CircleRenderer: React.FC<{ props: any }> = ({ props }) => (
 
 // ... (IconRenderer, ImageRenderer)
 
-export const DatePickerRenderer: React.FC<{ props: any }> = ({ props }) => {
-    // Handle focus state in real app, here we verify the property is allowed
-    // We can use FocusedBorderThickness if we want to simulate it, but static renderer is harder for interaction states without state.
-    // We'll just use BorderThickness as default.
-    const isDisabled = props.DisplayMode === 'Disabled' || props.DisplayMode === 'View';
+const dayText = (v: any) => {
+    const d = v instanceof Date ? v : v ? new Date(v) : null;
+    return d && !isNaN(d.getTime()) ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : '';
+};
 
+export const DatePickerRenderer: React.FC<{ props: any }> = ({ props }) => {
+    const isDisabled = isOff(props);
+    const initial = dayText(props.SelectedDate ?? props.DefaultDate);
+    const [day, setDay] = React.useState(props._live?._from === initial ? dayText(props._live.SelectedDate) : initial);
+    const key = `${props._resets}\n${initial}`;
+    const lastKey = React.useRef(key);
+    React.useEffect(() => { if (lastKey.current !== key) { lastKey.current = key; setDay(initial); props._setLive?.(null); } /* eslint-disable-next-line */ }, [key]);
     return (
-        <div
-            onClick={() => {
-                if (props.OnChange && props._onAction && !isDisabled) {
-                    props._onAction(props.OnChange);
-                }
+        <input
+            type="date"
+            aria-label={props.AccessibleLabel}
+            disabled={isDisabled}
+            value={day}
+            onChange={e => {
+                const text = e.target.value;
+                const [y, m, d] = text.split('-').map(Number);
+                const date = text ? new Date(y, m - 1, d) : null;
+                setDay(text);
+                props._setLive?.({ SelectedDate: date, _from: initial });
+                if (props.OnChange && props._onAction) props._onAction(props.OnChange, props._itemContext, { ...props, SelectedDate: date });
             }}
             style={{
-                display: 'flex',
-                alignItems: 'center',
+                width: '100%',
+                height: '100%',
+                padding: '0 8px',
+                boxSizing: 'border-box',
                 backgroundColor: isDisabled ? props.DisabledFill || props.Fill || '#f3f2f1' : props.Fill || '#fff',
                 border: (props.BorderThickness > 0 && props.BorderColor) ? `${props.BorderThickness}px solid ${isDisabled ? props.DisabledBorderColor || props.BorderColor : props.BorderColor}` : 'none',
                 color: isDisabled ? props.DisabledColor || props.Color || '#a19f9d' : props.Color || '#000',
-                padding: '0 8px',
-                height: '100%',
-                boxSizing: 'border-box',
                 fontFamily: props.Font,
-                fontWeight: props.FontWeight,
-                opacity: isDisabled ? 0.8 : 1
-            }}>
-            <Text style={{ color: 'inherit', fontWeight: 'inherit' }}>{toDisplay(props.DefaultDate) || toDisplay(props.SelectedDate) || 'Select a date'}</Text>
-            <CalendarMonthRegular style={{ marginLeft: 'auto', color: props.IconFill, backgroundColor: props.IconBackground }} />
-        </div>
-    )
+                opacity: isDisabled ? 0.8 : 1,
+            }}
+        />
+    );
 };
 
 // --- New Renderers ---
@@ -851,8 +873,10 @@ export const ToggleRenderer: React.FC<{ props: any }> = ({ props }) => {
                 onClick={() => {
                     const next = !checked;
                     setChecked(next);
+                    props._setLive?.({ Value: next }, true);
                     const action = next ? props.OnCheck : props.OnUncheck;
-                    if (action && props._onAction) props._onAction(action, props._itemContext, props);
+                    if (action && props._onAction) props._onAction(action, props._itemContext, { ...props, Value: next });
+                    else props._setLive?.({ Value: next });
                 }}
                 style={{
                     width: 40, height: 20, borderRadius: 10, position: 'relative', cursor: 'pointer',
@@ -978,7 +1002,7 @@ export const ImageRenderer: React.FC<{
         );
     }
 
-    const isDisabled = props.DisplayMode === 'Disabled' || props.DisplayMode === 'View';
+    const isDisabled = isOff(props);
 
     let effectiveFill = props.Fill || 'transparent';
     if (isDisabled) effectiveFill = props.DisabledFill || effectiveFill;

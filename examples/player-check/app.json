@@ -1,0 +1,7 @@
+{
+  "format": "canvas-app-manifest-v1",
+  "title": "Player check",
+  "size": { "w": 800, "h": 600 },
+  "files": ["Src/App.pa.yaml", "Src/HomeScreen.pa.yaml", "Src/DetailScreen.pa.yaml"],
+  "connections": "connections.json"
+}

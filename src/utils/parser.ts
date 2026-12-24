@@ -107,6 +107,10 @@ export const parsePowerYAML = (yamlStr: string): any => {
     }
 };
 
+/** The variables and collections the app's formulas set. Read before one of them has run, they are blank. */
+export const declaredNames = (app: { screens: unknown; onStart: string | null }): string[] =>
+    [...new Set([...`${app.onStart ?? ''} ${JSON.stringify(app.screens)}`.matchAll(/\b(?:Set|Collect|ClearCollect)\(\s*([A-Za-z_][A-Za-z0-9_]*)/g)].map(m => m[1]))];
+
 const stripEq = (v: any): string | null => (typeof v === 'string' ? v.replace(/^=/, '').trim() : null);
 
 export interface LoadedApp {
@@ -114,6 +118,8 @@ export interface LoadedApp {
     onStart: string | null;
     names: string[];
     startScreen: string | null;
+    /** App.StartScreen when it is a formula and not just a screen's name. */
+    startFormula?: string | null;
     fileCount: number;
 }
 
@@ -151,7 +157,7 @@ export const loadAppFromFiles = (files: { name: string; text: string }[]): Loade
 
     const screens = parsePowerYAMLObject({ Screens: screensRaw }) || {};
     const names = Object.keys(screens);
-    return { screens, onStart, names, startScreen: startScreen && names.includes(startScreen) ? startScreen : (names[0] || null), fileCount: used };
+    return { screens, onStart, names, startScreen: startScreen && names.includes(startScreen) ? startScreen : (names[0] || null), startFormula: startScreen && !names.includes(startScreen) ? startScreen : null, fileCount: used };
 };
 
 /**

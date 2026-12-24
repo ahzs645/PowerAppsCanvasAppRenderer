@@ -6,6 +6,13 @@ Renders Power Apps canvas apps from their source (`*.pa.yaml`) in the browser, w
 - Fake data and connectors: [aidocs/local-first-renderer.md](aidocs/local-first-renderer.md).
 - Open an app from a link, or host a preview of one on a static site such as GitHub Pages: [docs/hosting-an-app.md](docs/hosting-an-app.md).
 
+## Trying an app the way people will use it
+
+- **Run as …** in the toolbar: who is signed in, the link parameters that `Param()` reads, which data sources refuse saves, and whether text is drawn as large as Power Apps draws it. **Run again, keep the data** starts the app again for the next person on the same lists.
+- **N problems** in the toolbar: every function, connector method or control the app used that this renderer does not have. An unknown function gives blank, so look here before trusting a screen.
+- A refused save or an error that no formula handles shows a banner at the top, as Power Apps does.
+- `npm run check:player` starts the renderer, opens [examples/player-check](examples/player-check) and tests all of this in a browser. It needs Playwright with Chromium.
+
 ---
 
 ## About the Vite template

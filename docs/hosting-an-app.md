@@ -38,6 +38,9 @@ https://projects.ahmadjalil.com/PowerAppsCanvasAppRenderer/?app=examples/connect
 | `screen` | `screen=HomeScreen` | Opens that screen. The address keeps up with the open screen, so a copied link reopens it. |
 | `size` | `size=1024x768` | Canvas size, overriding the manifest. |
 | `embed` | `embed=1` | Hides the toolbar and centres the canvas, for an iframe or a kiosk view. |
+| `user` | `user=Ada Lovelace <ada@example.com>` | Who `User()` says is signed in. The address alone also works. |
+| `text` | `text=points` | Draws text as large as Power Apps does. Without it a size of 12 is drawn as 12 pixels, not 12 points (16 pixels). |
+| Any other name | `pageId=4030` | Given to the app through `Param("pageId")`, as in Power Apps. |
 
 ## Where an app may come from
 

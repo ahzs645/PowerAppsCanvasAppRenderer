@@ -51,6 +51,12 @@ export interface LinkOptions {
     size: { w: number; h: number } | null;
     /** Hide the toolbar and fit the canvas to the window. */
     embed: boolean;
+    /** Who runs the app, from `user=Ada Lovelace <ada@example.com>` or `user=ada@example.com`. */
+    user: { fullName: string; emailAddress: string } | null;
+    /** Draw text as large as Power Apps does, from `text=points`. */
+    points: boolean;
+    /** Every other name in the address. The app reads them with Param(), as in Power Apps. */
+    params: Record<string, string>;
 }
 
 const MAX_FILES = 400;
@@ -70,6 +76,20 @@ const parseSize = (value: unknown): { w: number; h: number } | null => {
 };
 const clampSize = (w: number, h: number) => (w >= 120 && h >= 120 && w <= 4096 && h <= 4096 ? { w: Math.round(w), h: Math.round(h) } : null);
 
+/** The names in the address that are the renderer's own. */
+const OWN_NAMES = new Set(['app', 'screen', 'size', 'embed', 'user', 'text']);
+
+/** Reads "Ada Lovelace <ada@example.com>" or "ada@example.com". */
+export function parseUser(text: string | null | undefined): { fullName: string; emailAddress: string } | null {
+    const value = text?.trim();
+    if (!value) return null;
+    const m = /^(.*?)\s*<([^<>\s]+)>$/.exec(value);
+    const emailAddress = m ? m[2] : value;
+    if (!emailAddress.includes('@')) return { fullName: value, emailAddress: '' };
+    const name = m?.[1].trim() || emailAddress.split('@')[0].split(/[._-]+/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+    return { fullName: name, emailAddress };
+}
+
 const flag = (value: string | null) => value != null && value !== '0' && value.toLowerCase() !== 'false';
 
 export function readLinkOptions(search: string = window.location.search): LinkOptions {
@@ -80,6 +100,9 @@ export function readLinkOptions(search: string = window.location.search): LinkOp
         screen: params.get('screen')?.trim() || null,
         size: parseSize(params.get('size')),
         embed: flag(params.get('embed')),
+        user: parseUser(params.get('user')),
+        points: params.get('text')?.toLowerCase() === 'points',
+        params: Object.fromEntries([...params].filter(([name]) => !OWN_NAMES.has(name))),
     };
 }
 
