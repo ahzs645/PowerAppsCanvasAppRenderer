@@ -745,16 +745,15 @@ export class Evaluator {
         src.sort((x, y) => {
           const kx = this.withRow(x, alias, () => this.eval(keyExpr.node));
           const ky = this.withRow(y, alias, () => this.eval(keyExpr.node));
-          const c = cmp(kx, ky);
-          return desc ? -c : c;
+          return inOrder(kx, ky, desc);
         });
         return src;
       }
       case 'sortbycolumns': {
         const src = toTable(this.eval(raw[0].node)).slice();
-        const col = stringify(this.eval(raw[1].node));
-        const desc = raw[2] ? this.isDescending(raw[2].node) : false;
-        src.sort((x, y) => { const c = cmp(x?.[col], y?.[col]); return desc ? -c : c; });
+        const keys: { col: string; desc: boolean }[] = [];
+        for (let k = 1; k < raw.length; k += 2) keys.push({ col: stringify(this.eval(raw[k].node)), desc: raw[k + 1] ? this.isDescending(raw[k + 1].node) : false });
+        src.sort((x, y) => { for (const { col, desc } of keys) { const c = inOrder(x?.[col], y?.[col], desc); if (c) return c; } return 0; });
         return src;
       }
       case 'defaults': {
@@ -1079,13 +1078,16 @@ function eq(a: any, b: any): boolean {
   return stringify(a) === stringify(b);
 }
 
+const collator = new Intl.Collator('en', { sensitivity: 'variant' });
+/** The order Sort() and SortByColumns() give two values: numbers, dates and yes/no by value, text as the language orders it. */
 function cmp(a: any, b: any): number {
-  if (typeof a === 'number' && typeof b === 'number') return a - b;
-  const na = parseFloat(a), nb = parseFloat(b);
-  if (!isNaN(na) && !isNaN(nb)) return na - nb;
-  const sa = stringify(a), sb = stringify(b);
-  return sa < sb ? -1 : sa > sb ? 1 : 0;
+  if (typeof a === 'string' && typeof b === 'string') return collator.compare(a, b);
+  const na = a instanceof Date ? a.getTime() : typeof a === 'boolean' ? Number(a) : a, nb = b instanceof Date ? b.getTime() : typeof b === 'boolean' ? Number(b) : b;
+  if (typeof na === 'number' && typeof nb === 'number') return na - nb;
+  return collator.compare(stringify(a), stringify(b));
 }
+/** Blanks come last whichever way the order runs. */
+const inOrder = (a: any, b: any, descending: boolean): number => (a == null || b == null ? Number(a == null) - Number(b == null) : descending ? -cmp(a, b) : cmp(a, b));
 
 function stringify(v: any): string {
   if (v == null) return '';
