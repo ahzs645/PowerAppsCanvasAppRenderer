@@ -197,3 +197,30 @@ export const FilesRenderer: React.FC<P & { picture?: boolean }> = ({ props, pict
         {!off && !full && <button type="button" onClick={() => input.current?.click()} style={{ font: 'inherit', color: '#0f6cbd', background: 'none', border: 'none', cursor: 'pointer', padding: 6 }}>{toDisplay(props.AddAttachmentText) || 'Attach file'}</button>}
     </div>;
 };
+
+/** Pen input: what is drawn, as a picture in Image. */
+export const PenRenderer: React.FC<P> = ({ props }) => {
+    const board = React.useRef<HTMLCanvasElement>(null), from = React.useRef<[number, number] | null>(null), resets = React.useRef(props._resets);
+    const [empty, setEmpty] = React.useState(true);
+    const off = isOff(props) || /view/i.test(String(props.DisplayMode));
+    const clear = () => { const c = board.current; c?.getContext('2d')?.clearRect(0, 0, c.width, c.height); setEmpty(true); };
+    React.useEffect(() => { if (resets.current !== props._resets) { resets.current = props._resets; clear(); props._setLive?.(null); } }); // Reset() empties it
+    const at = (e: React.PointerEvent): [number, number] => { const c = board.current!, r = c.getBoundingClientRect(); return [(e.clientX - r.left) * c.width / r.width, (e.clientY - r.top) * c.height / r.height]; };
+    const draw = (e: React.PointerEvent) => {
+        const pen = board.current?.getContext('2d');
+        if (!from.current || !pen) return;
+        const to = at(e);
+        pen.globalCompositeOperation = /erase/i.test(String(props.Mode)) ? 'destination-out' : 'source-over';
+        pen.strokeStyle = props.Color || '#000'; pen.lineWidth = Math.max(1, Number(props.Size) || 2); pen.lineCap = 'round';
+        pen.beginPath(); pen.moveTo(...from.current); pen.lineTo(...to); pen.stroke();
+        from.current = to;
+        if (empty) setEmpty(false);
+    };
+    const lift = () => { if (!from.current) return; from.current = null; if (!empty) tell(props, { Image: board.current!.toDataURL('image/png') }, props.OnSelect); };
+    return <div style={{ position: 'relative', width: '100%', height: '100%', boxSizing: 'border-box', background: props.Fill || 'transparent', border: props.BorderThickness > 0 ? `${props.BorderThickness}px solid ${props.BorderColor || '#8a8886'}` : undefined }}>
+        <canvas ref={board} role="img" aria-label={toDisplay(props.AccessibleLabel) || 'Pen input'} width={Math.max(1, Math.round(Number(props.Width) || 300))} height={Math.max(1, Math.round(Number(props.Height) || 150))}
+            style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none', cursor: off ? 'default' : 'crosshair' }}
+            onPointerDown={e => { if (off) return; e.currentTarget.setPointerCapture(e.pointerId); from.current = at(e); }} onPointerMove={draw} onPointerUp={lift} onPointerCancel={lift} />
+        {props.ShowControls !== false && !off && !empty && <button type="button" onClick={() => { clear(); tell(props, { Image: null }, props.OnSelect); }} style={{ position: 'absolute', right: 4, bottom: 4, border: '1px solid #c8c6c4', background: '#fff', borderRadius: 2, cursor: 'pointer', fontSize: 12 }}>Clear</button>}
+    </div>;
+};

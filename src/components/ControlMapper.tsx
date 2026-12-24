@@ -30,7 +30,7 @@ import {
 } from './renderers/MoreRenderers';
 
 import {
-    AutoWidthLabelRenderer, ElevationRenderer, KitIconRenderer, KeyedRenderer, SearchBoxRenderer, DetailsListRenderer, PersonaRenderer, HeaderRenderer, CardRenderer, InfoButtonRenderer, ShimmerRenderer, FilesRenderer,
+    PenRenderer, AutoWidthLabelRenderer, ElevationRenderer, KitIconRenderer, KeyedRenderer, SearchBoxRenderer, DetailsListRenderer, PersonaRenderer, HeaderRenderer, CardRenderer, InfoButtonRenderer, ShimmerRenderer, FilesRenderer,
 } from './renderers/KitRenderers';
 
 /** The gallery row or component instance the control sits in. */
@@ -54,7 +54,7 @@ interface ControlMapperProps {
 
 const KNOWN_TYPES = new Set(['label', 'button', 'textinput', 'icon', 'toggle', 'image', 'gallery', 'datepicker', 'rectangle', 'groupcontainer', 'dropdown', 'combobox', 'form', 'typeddatacard', 'screen', 'circle', 'text', 'canvascomponent',
     'htmltext', 'checkbox', 'slider', 'rating', 'radio', 'listbox', 'tablist', 'timer', 'progress', 'spinner', 'link', 'badge', 'shape', 'piechart', 'barchart', 'linechart', 'legend', 'datatable', 'datatablecolumn', 'richtext', 'audio', 'video', 'nothing',
-    'autowidthlabel', 'elevation', 'kiticon', 'pivot', 'nav', 'commandbar', 'contextmenu', 'subwaynav', 'breadcrumb', 'taglist', 'searchbox', 'detailslist', 'persona', 'facepile', 'shimmer', 'card', 'header', 'infobutton', 'attachments', 'addmedia']);
+    'peninput', 'autowidthlabel', 'elevation', 'kiticon', 'pivot', 'nav', 'commandbar', 'contextmenu', 'subwaynav', 'breadcrumb', 'taglist', 'searchbox', 'detailslist', 'persona', 'facepile', 'shimmer', 'card', 'header', 'infobutton', 'attachments', 'addmedia']);
 
 /** What other controls read from an input before anyone has touched it. */
 const KEYED = { pivot: 'tabs', nav: 'nav', commandbar: 'bar', contextmenu: 'menu', subwaynav: 'steps', breadcrumb: 'path', taglist: 'tags' } as const;
@@ -399,6 +399,7 @@ const ControlMapper: React.FC<ControlMapperProps> = ({
         case 'infobutton': Renderer = <InfoButtonRenderer props={extendedProps} />; break;
         case 'shimmer': Renderer = <ShimmerRenderer props={extendedProps} />; break;
         case 'attachments': Renderer = <FilesRenderer props={extendedProps} />; break;
+        case 'peninput': Renderer = <PenRenderer props={extendedProps} />; break;
         case 'addmedia': Renderer = <FilesRenderer props={extendedProps} picture />; break;
         case 'htmltext': Renderer = <HtmlRenderer props={extendedProps} />; break;
         case 'checkbox': Renderer = <CheckboxRenderer props={extendedProps} />; break;

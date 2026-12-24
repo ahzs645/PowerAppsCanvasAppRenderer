@@ -18,6 +18,7 @@ export const startingValues = (type: string, props: any): Record<string, any> =>
         case 'detailslist': return { Selected: null, SelectedItems: [], EventName: '' };
         case 'searchbox': return { SearchText: String(props.SearchText ?? '') };
         case 'attachments': return { Attachments: Array.isArray(props.Items) ? props.Items : [] };
+        case 'peninput': return { Image: null };
         case 'addmedia': return { Media: null, FileName: '' };
         case 'datepicker': return { SelectedDate: props.SelectedDate ?? props.DefaultDate ?? null };
         case 'dropdown': { const row = defaultChoice(props); return { Selected: row, SelectedText: { Value: choiceText(row, props) } }; }

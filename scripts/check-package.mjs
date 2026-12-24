@@ -73,6 +73,7 @@ home.Children.push(
   placed('button', 'btnNew', { Text: '"New"', OnSelect: 'NewForm(frm)' }), placed('button', 'btnSubmit', { Text: '"Submit"', OnSelect: 'SubmitForm(frm)' }),
   label('lblForm', 'varSaved & " " & frm.Unsaved & " " & CountRows(People)'),
   label('lblGroups', 'Concat(GroupBy(People, Team, Rows), Team & CountRows(Rows), ",")'),
+  placed('inkControl', 'pen', { Color: 'RGBA(0,0,0,1)', Size: 3, Height: 70 }), placed('button', 'btnClear', { Text: '"Clear"', OnSelect: 'Reset(pen)' }), label('lblPen', 'If(IsBlank(pen.Image), "nothing drawn", Left(pen.Image, 14))'),
   placed('button', 'btnAway', { Text: '"Away"', OnSelect: 'Navigate(Away, ScreenTransition.None, {ctx: 5})' }));
 const away = control('screen', 'Away', {}, [control('label', 'lblAway', { X: 10, Y: 10, Width: 300, Height: 30, Text: '"away" & ctx' })]);
 const app = control('appinfo', 'App', { OnStart: 'Set(varIn, "app"); ClearCollect(colOld, [{Name: "wrapped"}])', Formulas: 'Greeting = "Hi"; Twice(x: Number): Number = x * 2;' });
@@ -142,6 +143,11 @@ await Promise.all([
     await is('each gallery row has its own inputs', async () => [await c('lblRow').allInnerTexts(), await text('lblAll')()], [['Ann*', 'Bea', 'Cy'], 'Ann+Bea+Cy']);
     await c('lblRow').nth(1).locator('div').first().click();
     await is('Select(Parent) picks the row', async () => [await c('lblRow').allInnerTexts(), await text('lblAll')()], [['Ann', 'Bea*', 'Cy'], 'Ann+Bea+Cy Ben']);
+    const pad = await c('pen').locator('canvas').boundingBox();
+    await page.mouse.move(pad.x + 10, pad.y + 10); await page.mouse.down(); await page.mouse.move(pad.x + 90, pad.y + 30, { steps: 4 }); await page.mouse.up();
+    await is('a pen input gives a picture of what is drawn', text('lblPen'), 'data:image/png');
+    await press('btnClear');
+    await is('and Reset empties it', text('lblPen'), 'nothing drawn');
     await is('a form shows its item', () => c('inName').locator('input').inputValue(), 'Ann');
     await c('inName').locator('input').fill('Anna'); await press('btnSubmit');
     await is('SubmitForm saves it', text('lblForm'), 'saved Anna false 3');

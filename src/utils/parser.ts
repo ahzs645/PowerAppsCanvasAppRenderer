@@ -54,7 +54,7 @@ const TYPE_ALIASES: Record<string, string> = {
     timer: 'timer', progress: 'progress', progresscanvas: 'progress', spinner: 'spinner', spinnercanvas: 'spinner',
     piechart: 'piechart', barchart: 'barchart', columnchart: 'barchart', linechart: 'linechart', legend: 'legend',
     datatable: 'datatable', datatablecolumn: 'datatablecolumn', badge: 'badge', badgecanvas: 'badge',
-    richtexteditor: 'richtext', audioplayback: 'audio', videoplayback: 'video', hostcontrol: 'nothing',
+    richtexteditor: 'richtext', audioplayback: 'audio', videoplayback: 'video', hostcontrol: 'nothing', peninput: 'peninput',
     // containers
     groupcontainer: 'groupcontainer', container: 'groupcontainer',
     gallery: 'gallery', galleryexperimental: 'gallery',

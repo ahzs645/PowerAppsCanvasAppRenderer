@@ -27,7 +27,7 @@ interface Control {
 }
 
 /** Classic template names that differ from the control's name in the source format. */
-const TEMPLATES: Record<string, string> = { text: 'textinput', typeddatacard: 'typeddatacard', datacard: 'typeddatacard', htmlviewer: 'htmltext', rect: 'rectangle', fluidgrid: 'groupcontainer', header: 'header', attachments: 'attachments', addmedia: 'addmedia', powerapps_corecontrols_infobuttoncanvas: 'infobutton', powerapps_corecontrols_toolbar: 'commandbar', powerapps_corecontrols_cardcanvas: 'card', export: 'button', import: 'button' };
+const TEMPLATES: Record<string, string> = { text: 'textinput', typeddatacard: 'typeddatacard', datacard: 'typeddatacard', htmlviewer: 'htmltext', rect: 'rectangle', fluidgrid: 'groupcontainer', header: 'header', attachments: 'attachments', addmedia: 'addmedia', inkcontrol: 'peninput', powerapps_corecontrols_infobuttoncanvas: 'infobutton', powerapps_corecontrols_toolbar: 'commandbar', powerapps_corecontrols_cardcanvas: 'card', export: 'button', import: 'button' };
 /** The Creator Kit's controls and the player's drawing of each. */
 const KIT: Record<string, string> = {
     autowidthlabel: 'autowidthlabel', elevation: 'elevation', icon: 'kiticon', pivot: 'pivot', nav: 'nav', commandbar: 'commandbar', contextmenu: 'contextmenu', subwaynav: 'subwaynav', breadcrumb: 'breadcrumb', taglist: 'taglist',
