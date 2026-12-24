@@ -735,6 +735,7 @@ export const RectangleRenderer: React.FC<{ props: any }> = ({ props }) => (
         style={{
             width: '100%',
             height: '100%',
+            boxSizing: 'border-box',
             backgroundColor: props.Fill || 'transparent',
             border: (props.BorderThickness > 0 && props.BorderColor) ? `${props.BorderThickness}px solid ${props.BorderColor}` : 'none',
             borderRadius: props.RadiusTopLeft ? `${props.RadiusTopLeft}px` : undefined,
