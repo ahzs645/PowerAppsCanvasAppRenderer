@@ -84,6 +84,49 @@ const packed = zip({
   'References\\DataSources.json': file({ DataSources: [{ Name: 'People', Type: 'StaticDataSourceInfo', Data: JSON.stringify([{ Name: 'Ann', Team: 'A' }, { Name: 'Ben', Team: 'A' }, { Name: 'Cy', Team: 'B' }]) }] }),
 });
 
+/** An app with a connector, a flow and an AI model, whose answers the package only describes, and controls that take something in. */
+const wadl = (types, methods) => ({ WadlMetadata: { WadlXml: `<?xml version="1.0"?><application xmlns="http://wadl.dev.java.net/2009/02" xmlns:siena="http://schemas.microsoft.com/MicrosoftProjectSiena/WADL/2014/11"><grammars><siena:jsonTypes targetNamespace="service">${types}</siena:jsonTypes></grammars><resources base="https://x"><resource path="/">${methods}</resource></resources></application>` } });
+const method = (id, type) => `<method siena:requiresAuthentication="false" name="GET" id="${id}"><request/>${type ? `<response><representation mediaType="application/json" element="service:${type}"/></response>` : ''}</method>`;
+row = 0;
+const asks = control('screen', 'Asks', {}, [
+  label('lblFeed', `CountRows(News.List_Items("x")) & " " & First(News.List_Items("x")).title & " " & First(News.List_Items("x")).nested.count & " " & IsBlank(DateTimeValue(First(News.List_Items("x")).publishDate))`),
+  label('lblFlow', `'My flow'.Run("a").answer`), label('lblModel', `'Sort text'.Predict({text: "a"}).label`), label('lblMe', 'Office365Users.MyProfile().DisplayName'),
+  placed('timer', 'tmrLater', { Visible: 'false', AutoStart: 'varReady', Duration: 60, OnTimerEnd: 'Set(varLater, "later")' }),
+  placed('groupContainer', 'conAway', { Visible: 'false' }, [control('timer', 'tmrInside', { Start: 'varReady', Duration: 60, OnTimerEnd: 'Set(varInside, "inside")' })]),
+  placed('button', 'btnReady', { Text: '"Ready"', OnSelect: 'Set(varReady, true)' }), label('lblLater', 'varLater & " " & varInside'),
+  placed('microphone', 'mic', { OnStop: 'Set(varSound, Left(mic.Audio, 10))' }), label('lblSound', 'varSound'),
+  placed('pdfViewer', 'pdf', { Document: '"https://example.com/a.pdf"' }), placed('pdfViewer', 'pdfNone', { Document: '' }),
+  placed('cat_PowerCAT.Picker', 'tags', { Items: 'colTags', TagsKey: '"Key"', TagsDisplayName: '"Shown"', Suggestions_Items: 'colAll', SuggestionsKey: '"Key"', SuggestionsDisplayName: '"Shown"', OnChange: 'If(Self.TagEvent = "Add", Collect(colTags, LookUp(colAll, Key = Self.TagKey))); If(Self.TagEvent = "Remove", RemoveIf(colTags, Key = Self.TagKey))' }),
+  label('lblTags', 'Concat(colTags, Shown, "+")'),
+  placed('cat_PowerCAT.PeoplePicker', 'who', { Suggestions_Items: 'colFound', SuggestionKey: '"Mail"', SuggestionName: '"DisplayName"', OnSearch: 'ClearCollect(colFound, Office365Users.SearchUser({searchTerm: Self.SearchText}))' }),
+  label('lblWho', 'Concat(who.SelectedPeople, PersonaName, "+")'),
+  placed('gallery', 'galChain', { Height: 60, TemplateSize: 56, Items: '[1,2,3,4,5,6]' }, [
+    control('label', 'lblC', { X: 0, Y: 'lblB.Y + lblB.Height', Width: 90, Height: 10, Text: '"c"' }), control('label', 'lblB', { X: 0, Y: 'lblA.Y + lblA.Height', Width: 90, Height: 10, Text: '"b"' }), control('label', 'lblA', { X: 0, Y: 7, Width: 90, Height: 10, Text: '"a"' })]),
+  placed('button', 'btnNothing', { Text: '"Nothing"', OnSelect: '// not yet' }),
+]);
+const asking = zip({
+  'Properties.json': file({ Name: 'Asks', DocumentLayoutWidth: 1366, DocumentLayoutHeight: 768 }), 'Controls\\1.json': file({ TopParent: control('appinfo', 'App', { OnStart: 'ClearCollect(colAll, {Key: "r", Shown: "Red"}, {Key: "b", Shown: "Blue"}); ClearCollect(colTags, {Key: "g", Shown: "Green"})' }) }), 'Controls\\4.json': file({ TopParent: asks }),
+  'References\\DataSources.json': file({ DataSources: [
+    { Name: 'News', Type: 'ServiceInfo', ...wadl('<object name="List"><property name="title" type="string"/><property name="publishDate" type="string"/><property name="nested" typeRef="Nested"/></object><object name="Nested"><property name="count" type="integer"/></object><array name="ListAll" typeRef="List"/>', method('ListItems', 'ListAll')) },
+    { Name: 'My flow', Type: 'ServiceInfo', ...wadl('<object name="Out"><property name="answer" type="string"/></object>', method('Run', 'Out')) },
+    { Name: 'Sort text', Type: 'ServiceInfo', DataBoundServiceRawMetadata: { Output: { Attributes: { label: { Type: 'string' } } } } },
+    { Name: 'Office365Users', Type: 'ServiceInfo', ...wadl('', '') }] }),
+});
+
+/** The same kind of app, unpacked for source control in the older format. */
+const unpacked = {
+  'CanvasManifest.json': JSON.stringify({ Properties: { Name: 'Unpacked', DocumentLayoutWidth: 1366, DocumentLayoutHeight: 768, DocumentLayoutOrientation: 'landscape' }, ScreenOrder: ['Second/One', 'Main'] }),
+  'ControlTemplates.json': JSON.stringify({ label: { Name: 'label', Id: 'http://microsoft.com/appmagic/label' } }),
+  'pkgs/label_1.xml': '<widget name="label" xmlns:appMagic="x"><properties><property name="Wrap" datatype="Boolean" defaultValue="true"/></properties><appMagic:includeProperties><appMagic:includeProperty name="Width" defaultValue="150" webDefaultValue="260"/><appMagic:includeProperty name="Height" defaultValue="40"/></appMagic:includeProperties></widget>',
+  'Src/Themes.json': JSON.stringify({ CurrentTheme: 't', CustomThemes: [{ name: 't', palette: [{ name: 'Big', value: '30' }], styles: [{ name: 'bigStyle', propertyValuesMap: [{ property: 'Size', value: '%Palette.Big%' }] }] }] }),
+  'Src/EditorState/Main.editorstate.json': JSON.stringify({ ControlStates: { lblUsual: { StyleName: 'bigStyle' } } }),
+  'Src/App.fx.yaml': 'App As appinfo:\n    OnStart: |\n        =// a comment: with a colon\n        Set(varOne, "one: # two")\n',
+  'Src/Main.fx.yaml': 'Main As screen:\n    Fill: =Color.White\n\n    lblUsual As label:\n        Text: =varOne & " " & Self.Width & " " & Self.Size\n\n    Box_1 As Box:\n        Word: ="there"\n        Y: =60\n        Width: =300\n        Height: =40\n\n    "\'Odd: name\' As icon.Add":\n        X: =5\n        Y: =120\n        Width: =30\n        Height: =30\n',
+  'Src/Second%2fOne.fx.yaml': '"\'Second/One\' As screen":\n\n    lblSecond As label:\n        Text: ="second"\n',
+  'Src/Components/Box.fx.yaml': 'Box As CanvasComponent:\n    Height: =40\n    Width: =300\n    Word: ="none"\n\n    lblBox As label:\n        Text: ="hello " & Box.Word\n',
+  'Src/Components/Box.json': JSON.stringify({ ComponentManifest: { Name: 'Box' }, CustomProperties: [{ Name: 'Word', Category: 0 }] }),
+};
+
 const browser = await chromium.launch();
 let failed = 0, passed = 0;
 async function run(name, buffer, body, fileName = 'check.msapp') {
@@ -166,6 +209,33 @@ await Promise.all([
   run('not an app', Buffer.from('this is no package at all'), async ({ page, is }) => {
     await is('another file is refused with a reason', () => page.getByText(/^Could not open bad\.msapp: ./).count().then(n => n > 0), true);
   }, 'bad.msapp'),
+  run('asking', asking, async ({ page, c, is, text, press }) => {
+    await is('a connector answers in the shape the package describes', text('lblFeed'), '3 title 1 1 false');
+    await is('so do a flow and an AI model', async () => [await text('lblFlow')(), await text('lblModel')()], ['answer 1', 'label 1']);
+    await is('a connector the player knows keeps its own answer', text('lblMe'), 'Mock User');
+    await is('and the note says that they are made up', () => page.getByRole('note').getByText('3 connectors, flows or AI models would answer').count(), 1);
+    await is('a row draws a chain of controls that stand below one another', () => c('lblC').evaluateAll(all => all.map(e => e.offsetTop)), [27, 27, 27, 27, 27, 27]);
+    await press('btnReady');
+    await is('a timer starts when AutoStart turns true, and one in a hidden container runs', text('lblLater'), 'later inside');
+    await press('mic'); await press('mic');
+    await is('a microphone gives a sound', text('lblSound'), 'data:audio');
+    await is('a PDF viewer shows its file, or says there is none', async () => [await c('pdf').locator('embed').count(), await text('pdfNone')()], [1, 'No PDF to show']);
+    await c('tags').locator('input').fill('blu'); await page.getByRole('option', { name: 'Blue' }).click();
+    await is('a tag picker says what was added', text('lblTags'), 'Green+Blue');
+    await page.getByLabel('Remove Green').click();
+    await is('and what was removed', text('lblTags'), 'Blue');
+    await c('who').locator('input').fill('gra'); await page.getByRole('option', { name: /Grace/ }).click();
+    await is('a people picker searches and keeps who is chosen', text('lblWho'), 'Grace Hopper');
+    await press('btnNothing');
+    await is('a formula of comments only does nothing', async () => { const b = page.getByRole('button', { name: /^\d+ problems?$/ }); if (await b.count()) { await b.click(); return page.locator('[aria-label=Problems] li').allInnerTexts(); } return []; }, []);
+  }),
+  run('unpacked', zip(Object.fromEntries(Object.entries(unpacked).map(([n, v]) => [`repo/MyApp_src/${n}`, v]))), async ({ page, is, text, c }) => {
+    await is('the order of the screens is the app\'s', () => page.locator('header select option').allInnerTexts().then(t => t.slice(0, 2)), ['Second/One', 'Main']);
+    await page.locator('header select').first().selectOption('Main');
+    await is('what the source leaves out comes from the template and the theme', text('lblUsual'), 'one: # two 260 30');
+    await is('components are read', text('lblBox'), 'hello there');
+    await is('and names with a colon', () => c('Odd: name').count(), 1);
+  }, 'unpacked.zip'),
 ]);
 await browser.close();
 console.log(`\n${passed} of ${passed + failed} checks passed.`);

@@ -8,6 +8,10 @@
  * are not in the package, so they get a few made-up rows.
  */
 import { loadAppFromFiles, mapType, type ComponentDefinition, type LoadedApp } from './parser';
+import { repack, unpackedApps } from './unpacked';
+import { PICTURE, sample } from './samples';
+import { madeUpAnswers } from './answers';
+import { hasOwnAnswer } from './connections';
 import { isBehavior } from './behavior';
 import type { ConnectionsConfig, DataSourceConfig } from './connections';
 import { readZip, ZipError, type Zip } from './zip';
@@ -18,6 +22,8 @@ export interface PackagedApp extends LoadedApp {
     connections: ConnectionsConfig;
     /** Tables that got made-up rows. */
     madeUp: string[];
+    /** Connectors, flows and AI models whose answers are made up. */
+    answered: string[];
 }
 
 interface Rule { Property: string; InvariantScript?: string; }
@@ -27,10 +33,10 @@ interface Control {
 }
 
 /** Classic template names that differ from the control's name in the source format. */
-const TEMPLATES: Record<string, string> = { text: 'textinput', typeddatacard: 'typeddatacard', datacard: 'typeddatacard', htmlviewer: 'htmltext', rect: 'rectangle', fluidgrid: 'groupcontainer', header: 'header', attachments: 'attachments', addmedia: 'addmedia', inkcontrol: 'peninput', powerapps_corecontrols_infobuttoncanvas: 'infobutton', powerapps_corecontrols_toolbar: 'commandbar', powerapps_corecontrols_cardcanvas: 'card', export: 'button', import: 'button' };
+const TEMPLATES: Record<string, string> = { text: 'textinput', typeddatacard: 'typeddatacard', datacard: 'typeddatacard', htmlviewer: 'htmltext', rect: 'rectangle', fluidgrid: 'groupcontainer', header: 'header', attachments: 'attachments', addmedia: 'addmedia', inkcontrol: 'peninput', pdfviewer: 'pdfviewer', microphone: 'microphone', powerapps_corecontrols_infobuttoncanvas: 'infobutton', powerapps_corecontrols_toolbar: 'commandbar', powerapps_corecontrols_cardcanvas: 'card', export: 'button', import: 'button' };
 /** The Creator Kit's controls and the player's drawing of each. */
 const KIT: Record<string, string> = {
-    autowidthlabel: 'autowidthlabel', elevation: 'elevation', icon: 'kiticon', pivot: 'pivot', nav: 'nav', commandbar: 'commandbar', contextmenu: 'contextmenu', subwaynav: 'subwaynav', breadcrumb: 'breadcrumb', taglist: 'taglist',
+    autowidthlabel: 'autowidthlabel', elevation: 'elevation', icon: 'kiticon', pivot: 'pivot', nav: 'nav', commandbar: 'commandbar', contextmenu: 'contextmenu', subwaynav: 'subwaynav', breadcrumb: 'breadcrumb', taglist: 'taglist', peoplepicker: 'peoplepicker', picker: 'tagpicker',
     searchbox: 'searchbox', fluentdetailslist: 'detailslist', spinner: 'spinner', progressindicator: 'progress', persona: 'persona', facepile: 'facepile', donutchart: 'piechart', gaugechart: 'piechart', horizontalbarchart: 'barchart', stackedbarchart: 'barchart',
     shimmer: 'shimmer', card: 'card', resizabletextarea: 'textinput', calendar: 'datepicker', spinbutton: 'textinput', keyboardshortcuts: 'nothing', apicaller: 'nothing',
 };
@@ -107,44 +113,23 @@ function readComponents(definitions: Control[]): Record<string, ComponentDefinit
     return out;
 }
 
-const PICTURE = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90"><rect width="120" height="90" fill="#dfe3e8"/><circle cx="38" cy="32" r="10" fill="#aab2bd"/><path d="M12 78 46 46l20 18 18-24 26 38z" fill="#aab2bd"/></svg>');
-
 const parse = <T,>(text: string | null, otherwise: T): T => { try { return text ? JSON.parse(text) as T : otherwise; } catch { return otherwise; } };
 const MAX_MADE_UP = 60;
-const DAY = 86400000;
-
-/** A value for a made-up row, by the column's type in the service's own description. */
-function sample(column: string, spec: any, i: number): any {
-    const type = String(spec?.type ?? 'string');
-    const choices: any[] | undefined = spec?.enum ?? spec?.properties?.Value?.enum;
-    if (type === 'object') {
-        const inside = Object.entries<any>(spec?.properties ?? {}).slice(0, 12);
-        if (choices?.length) return { Value: choices[i % choices.length] };
-        // Every other person in a made-up row is the one who runs the app, so that lists of your own things have something in them.
-        if (inside.some(([k]) => k === 'DisplayName') && inside.some(([k]) => k === 'Email')) { const who = i % 2 ? ['Ada Lovelace', 'ada@example.com'] : ['Mock User', 'mock@example.com']; return { ...Object.fromEntries(inside.map(([k, v]) => [k, sample(k, v, i)])), DisplayName: who[0], Email: who[1], Claims: `i:0#.f|membership|${who[1]}` }; }
-        return Object.fromEntries(inside.map(([k, v]) => [k, sample(k, v, i)]));
-    }
-    if (type === 'array') return [];
-    if (type === 'boolean') return i % 2 === 0;
-    if (type === 'integer' || type === 'number') return i + 1;
-    if (choices?.length) return choices[i % choices.length];
-    if (/date/i.test(String(spec?.format ?? ''))) return new Date(Date.UTC(2026, 0, 5) + i * 9 * DAY).toISOString().slice(0, 10);
-    if (/mail/i.test(column)) return `person${i + 1}@example.com`;
-    return `${column} ${i + 1}`;
-}
-
 /** The table's columns with their descriptions, from whichever place this kind of source keeps them. */
-function columnsOf(source: any): Record<string, any> {
+function columnsOf(source: any, mentioned: (name: string) => boolean): Record<string, any> {
     for (const text of Object.values<any>(source.DataEntityMetadataJson ?? {})) {
         const found = parse<any>(typeof text === 'string' ? text : null, null)?.schema?.items?.properties;
         if (found) return found;
     }
     const names: Record<string, string> = source.ConnectedDataSourceInfoNameMapping ?? source.NativeCDSDataSourceInfoNameMapping ?? {};
     const guess = (logical: string) => (/(date|createdon|modifiedon)/i.test(logical) ? { type: 'string', format: 'date-time' } : { type: 'string' });
-    return Object.fromEntries(Object.entries(names).slice(0, MAX_MADE_UP).map(([logical, shown]) => [shown, guess(logical)]));
+    // Some tables have over a thousand columns: those the app uses go first. Older apps call a column by its inner name.
+    const all = Object.entries(names), used = all.length > MAX_MADE_UP ? all.filter(([logical, shown]) => mentioned(logical) || mentioned(shown)) : [];
+    const inner = used.filter(([logical]) => mentioned(logical)).map(([logical]) => [logical, guess(logical)] as const);
+    return Object.fromEntries([...inner, ...[...new Map([...used, ...all])].map(([logical, shown]) => [shown, guess(logical)] as const)].slice(0, Math.max(MAX_MADE_UP, used.length + inner.length)));
 }
 
-function readSources(sources: any[]): { connections: ConnectionsConfig; madeUp: string[] } {
+function readSources(sources: any[], mentioned: (name: string) => boolean): { connections: ConnectionsConfig; madeUp: string[] } {
     const dataSources: Record<string, DataSourceConfig> = {};
     const madeUp: string[] = [];
     for (const source of sources) {
@@ -154,10 +139,15 @@ function readSources(sources: any[]): { connections: ConnectionsConfig; madeUp: 
             const rows = parse<any[]>(typeof source.Data === 'string' ? source.Data : null, []);
             if (Array.isArray(rows)) dataSources[name] = { rows: rows.map(row => (row && typeof row === 'object' ? Object.fromEntries(Object.entries(row).map(([k, v]) => [k, typeof v === 'string' && v.startsWith('/ctrllib/') ? PICTURE : v])) : { Value: row })) };
         } else if (source.Type === 'ConnectedDataSourceInfo' || source.Type === 'NativeCDSDataSourceInfo') {
-            const columns = Object.entries(columnsOf(source));
+            const columns = Object.entries(columnsOf(source, mentioned));
             const shown = source.ConnectedDataSourceInfoNameMapping ?? {};
             const key = columns.find(([c]) => c === 'ID')?.[0] ?? columns.find(([, spec]) => spec?.['x-ms-keyType'] === 'primary')?.[0] ?? 'ID';
-            const rows = [0, 1, 2, 3, 4].map(i => ({ ...Object.fromEntries(columns.filter(([c]) => !c.startsWith('{')).slice(0, MAX_MADE_UP).map(([c, spec]) => [shown[c] ?? c, sample(shown[c] ?? c, spec, i)])), [key]: i + 1 }));
+            const rows: Record<string, any>[] = [0, 1, 2, 3, 4].map(i => ({ ...Object.fromEntries(columns.filter(([c]) => !c.startsWith('{')).slice(0, source.Type === 'NativeCDSDataSourceInfo' ? undefined : MAX_MADE_UP).map(([c, spec]) => [shown[c] ?? c, sample(shown[c] ?? c, spec, i)])), [key]: i + 1 }));
+            // The person who runs the app is in the table of people, as they would be.
+            if (/^(systemuser|aaduser)s?$|^users$/i.test(String(source.LogicalName ?? name)) && rows[0]) for (const c of Object.keys(rows[0])) {
+                const set = /mail|principal|user ?name|domainname/i.test(c) ? 'mock@example.com' : /first|given/i.test(c) ? 'Mock' : /last|surname/i.test(c) ? 'User' : /^(full|display) ?name$/i.test(c) ? 'Mock User' : null;
+                if (set && typeof rows[0][c] === 'string') rows[0][c] = set;
+            }
             dataSources[name] = { connector: String(source.ApiId ?? '').split('/').pop() || 'dataverse', primaryKey: key, rows };
             madeUp.push(name);
         }
@@ -165,7 +155,7 @@ function readSources(sources: any[]): { connections: ConnectionsConfig; madeUp: 
     return { connections: { dataSources }, madeUp };
 }
 
-const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', bmp: 'image/bmp', webp: 'image/webp', ico: 'image/x-icon', mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', mp4: 'video/mp4' };
+const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', bmp: 'image/bmp', webp: 'image/webp', ico: 'image/x-icon', mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', mp4: 'video/mp4', pdf: 'application/pdf' };
 
 async function readMedia(zip: Zip): Promise<Record<string, string>> {
     const media: Record<string, string> = { SampleImage: PICTURE };
@@ -180,21 +170,23 @@ async function readMedia(zip: Zip): Promise<Record<string, string>> {
     return media;
 }
 
-/** The `.msapp` files in a solution package, or the package itself when it is one. */
-async function findApps(buffer: ArrayBuffer, name: string, depth = 0): Promise<{ name: string; zip: Zip }[]> {
-    const zip = readZip(buffer);
+/** The `.msapp` files in a solution package, or the package itself when it is one. Also apps that were unpacked for source control. */
+async function findApps(source: ArrayBuffer | Zip, name: string, depth = 0): Promise<{ name: string; zip: Zip }[]> {
+    const zip = source instanceof ArrayBuffer ? readZip(source) : source;
     if (zip.names.some(n => /^Controls\/.+\.json$/i.test(n)) || zip.names.includes('Header.json')) return [{ name, zip }];
     if (depth > 2) return [];
     const inside = zip.names.filter(n => /\.(msapp|zip)$/i.test(n)).slice(0, 60);
+    const folder = (dir: string) => dir.replace(/\/$/, '').split('/').pop() || name;
+    const loose = inside.some(n => /\.msapp$/i.test(n)) ? [] : await Promise.all(unpackedApps(zip.names).slice(0, 60).map(async dir => ({ name: folder(dir), zip: await repack(zip, dir) })));
     const found = await Promise.all(inside.map(async n => { const b = await zip.bytes(n); try { return b ? await findApps(b.buffer as ArrayBuffer, n.split('/').pop()!, depth + 1) : []; } catch { return []; } }));
-    return found.flat();
+    return [...found.flat(), ...loose];
 }
 
 /** The names of the apps in a package. */
-export const appsInPackage = async (buffer: ArrayBuffer, name: string): Promise<string[]> => (await findApps(buffer, name)).map(a => a.name);
+export const appsInPackage = async (buffer: ArrayBuffer | Zip, name: string): Promise<string[]> => (await findApps(buffer, name)).map(a => a.name);
 
 /** Opens the app in a package. With several, `which` says which one: its place in the list. */
-export async function openPackage(buffer: ArrayBuffer, name: string, which = 0): Promise<PackagedApp & { others: string[] }> {
+export async function openPackage(buffer: ArrayBuffer | Zip, name: string, which = 0): Promise<PackagedApp & { others: string[] }> {
     const apps = await findApps(buffer, name);
     if (!apps.length) throw new ZipError('There is no canvas app (.msapp) in this package.');
     const { zip, name: file } = apps[Math.min(which, apps.length - 1)];
@@ -218,10 +210,15 @@ export async function openPackage(buffer: ArrayBuffer, name: string, which = 0):
     const screens = Object.fromEntries(drawn.map(s => [s.Name, convert(s, components)]));
     const names = Object.keys(screens);
     const start = app.StartScreen?.replace(/^=/, '').trim().replace(/^'(.*)'$/, '$1');
-    const { connections, madeUp } = readSources(parse<{ DataSources?: any[] }>(await zip.text('References/DataSources.json'), {}).DataSources ?? []);
+    const sources = (parse<{ DataSources?: any[] }>(await zip.text('References/DataSources.json'), {}).DataSources ?? []);
+    const formulas = (await Promise.all(zip.names.filter(n => /^(Controls|Components)\/[^/]+\.json$|^Src\/.*\.pa\.yaml$/i.test(n)).map(n => zip.text(n)))).join('\n');
+    const words = new Set(formulas.match(/[\p{L}_][\p{L}\p{N}_]*/gu)), mentioned = (n: string) => (/^[\p{L}_][\p{L}\p{N}_]*$/u.test(n) ? words.has(n) : formulas.includes(`'${n}'`));
+    const { connections, madeUp } = readSources(sources, mentioned);
+    const answers = madeUpAnswers(sources, formulas, hasOwnAnswer);
+    if (Object.keys(answers).length) connections.connectorResponses = answers;
     const w = Number(properties.DocumentLayoutWidth), h = Number(properties.DocumentLayoutHeight);
     const media = await readMedia(zip);
-    const shared = { title: String(properties.Name || file).replace(/\.msapp$/i, '').replace(/\+/g, ' '), size: w > 0 && h > 0 ? { w, h } : null, connections, madeUp, others: apps.map(a => a.name) };
+    const shared = { title: String(properties.Name || file).replace(/\.msapp$/i, '').replace(/\+/g, ' '), size: w > 0 && h > 0 ? { w, h } : null, connections, madeUp, answered: Object.keys(answers), others: apps.map(a => a.name) };
     if (fromSource?.names.length) return { ...fromSource, ...shared, media };
     return {
         ...shared,

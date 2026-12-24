@@ -7,16 +7,16 @@ import React from 'react';
 import { toDisplay, fontWeightOf, isOff, NamedIcon } from './BasicRenderers';
 import { useTextScale } from '../../context/TextScaleContext';
 
-type P = { props: any };
+export type P = { props: any };
 const act = (props: any, formula: any, live: any = {}) => { if (formula && props._onAction) props._onAction(formula, props._itemContext, { ...props, ...live }); };
 /** Keeps the new values, then runs the formulas that wait for them. */
-const tell = (props: any, live: any, ...formulas: any[]) => {
+export const tell = (props: any, live: any, ...formulas: any[]) => {
     const wanted = formulas.filter(Boolean);
     props._setLive?.(live, wanted.length > 0);
     wanted.forEach(f => act(props, f, live));
 };
 /** The theme is JSON text with a palette in it. */
-const primaryOf = (props: any): string => {
+export const primaryOf = (props: any): string => {
     if (typeof props.BasePaletteColor === 'string' && props.BasePaletteColor) return props.BasePaletteColor;
     if (typeof props.Theme === 'string' && props.Theme.includes('themePrimary')) { try { return JSON.parse(props.Theme).palette.themePrimary || '#0f6cbd'; } catch { /* not a theme */ } }
     return '#0f6cbd';
@@ -24,14 +24,14 @@ const primaryOf = (props: any): string => {
 const nameOf = (row: any): string => toDisplay(row?.ItemDisplayName ?? row?.ItemLabel ?? row?.ItemText ?? row?.Value ?? '');
 const keyOf = (row: any): string => toDisplay(row?.ItemKey ?? nameOf(row));
 const rowsOf = (items: any): any[] => (Array.isArray(items) ? items.filter(r => r != null && r.ItemVisible !== false) : []);
-const useFont = (props: any): React.CSSProperties => ({ fontFamily: props.Font || undefined, fontSize: (Number(props.FontSize) || 14) * (props.FontSizeUnits && /px/i.test(String(props.FontSizeUnits)) ? 1 : useTextScale()), color: props.FontColor || props.Color || '#323130' });
+export const useFont = (props: any): React.CSSProperties => ({ fontFamily: props.Font || undefined, fontSize: (Number(props.FontSize) || 14) * (props.FontSizeUnits && /px/i.test(String(props.FontSizeUnits)) ? 1 : useTextScale()), color: props.FontColor || props.Color || '#323130' });
 
 /** Text that says how wide it came out, for the controls placed next to it. */
 export const AutoWidthLabelRenderer: React.FC<P> = ({ props }) => {
-    const font = useFont(props), text = React.useRef<HTMLSpanElement>(null);
+    const font = useFont(props), text = React.useRef<HTMLSpanElement>(null), said = React.useRef(0);
     React.useLayoutEffect(() => {
         const wide = Math.ceil(text.current?.offsetWidth ?? 0);
-        if (wide && props._live?.AutoWidth !== wide) props._setLive?.({ AutoWidth: wide });
+        if (wide && said.current !== wide) { said.current = wide; props._setLive?.({ AutoWidth: wide }); }
     });
     return <div style={{ ...font, width: '100%', height: '100%', display: 'flex', alignItems: 'center', background: props.FillColor || undefined, overflow: 'hidden' }}><span ref={text} style={{ whiteSpace: 'nowrap', fontWeight: Number(props.FontWeight) || fontWeightOf(props.FontWeight), padding: '0 2px' }}>{toDisplay(props.Text)}</span></div>;
 };
@@ -102,7 +102,7 @@ export const SearchBoxRenderer: React.FC<P> = ({ props }) => {
 };
 
 /** Dataverse columns are named here as the table keeps them (cat_unitprice), while made-up rows have the shown name (Unit Price). */
-const field = (row: any, name: string): any => {
+export const field = (row: any, name: string): any => {
     if (!row || name in row) return row?.[name];
     const plain = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, ''), wanted = plain(name.replace(/^[a-z0-9]+_/, ''));
     const key = Object.keys(row).find(k => plain(k) === wanted || plain(k) === plain(name));
@@ -135,7 +135,7 @@ export const DetailsListRenderer: React.FC<P> = ({ props }) => {
 };
 
 const initialsOf = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]!.toUpperCase()).join('');
-const Face: React.FC<{ name: string; image?: any; size: number }> = ({ name, image, size }) => (typeof image === 'string' && /^(data:|https?:|blob:)/.test(image)
+export const Face: React.FC<{ name: string; image?: any; size: number }> = ({ name, image, size }) => (typeof image === 'string' && /^(data:|https?:|blob:)/.test(image)
     ? <img src={image} alt="" style={{ width: size, height: size, borderRadius: size, objectFit: 'cover', flex: '0 0 auto' }} />
     : <span aria-hidden style={{ width: size, height: size, borderRadius: size, flex: '0 0 auto', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: '#8764b8', color: '#fff', fontSize: size * 0.4, fontWeight: 600 }}>{initialsOf(name)}</span>);
 

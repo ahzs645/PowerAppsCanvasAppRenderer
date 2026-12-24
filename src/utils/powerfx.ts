@@ -154,7 +154,8 @@ class Parser {
   eatOp(v: string) { if (this.isOp(v)) { this.p++; return true; } return false; }
   isId(v: string) { const t = this.peek(); return t.type === 'id' && t.value.toLowerCase() === v.toLowerCase(); }
 
-  parseProgram(): Node { return this.parseSequence(); }
+  // A formula of comments only does nothing.
+  parseProgram(): Node { while (this.eatOp(';')); return this.peek().type === 'eof' ? { k: 'seq', items: [] } : this.parseSequence(); }
 
   // sequence of statements separated by ';'
   parseSequence(): Node {
@@ -571,6 +572,7 @@ export class Evaluator {
     for (let s = this.scope; s; s = s.outer) if (s.own) apart = true;
     if (!apart && Object.prototype.hasOwnProperty.call(this.store.vars, name)) return this.store.vars[name];
     if (Object.prototype.hasOwnProperty.call(this.store.controls, name)) {
+      for (let s = this.scope; s; s = s.outer) this.store.wanted.add(s.prefix + name);
       this.store.wanted.add(name);
       const live = this.store.live[name];
       return live ? { ...this.store.controls[name], ...live } : this.store.controls[name];
@@ -586,7 +588,12 @@ export class Evaluator {
     if (Object.prototype.hasOwnProperty.call(this.store.media, name)) return this.store.media[name];
     if (this.store.declared.has(name)) return null;
     const undrawn = this.store.names.has(name) ? this.store.undrawn?.(name) : null;
-    if (undrawn) { this.store.wanted.add(name); return undrawn; }
+    if (undrawn) {
+      // In a gallery's row the neighbour with this name may be drawn a moment later.
+      for (let s = this.scope; s; s = s.outer) this.store.wanted.add(s.prefix + name);
+      this.store.wanted.add(name);
+      return undrawn;
+    }
     if (Object.prototype.hasOwnProperty.call(SIGNALS, name)) return SIGNALS[name];
     for (let s = this.scope; s; s = s.outer) this.store.wanted.add(s.prefix + name);
     this.store.wanted.add(name); // perhaps a control that is not drawn yet

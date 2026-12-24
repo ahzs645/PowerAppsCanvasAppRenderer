@@ -3,7 +3,7 @@
 Renders Power Apps canvas apps from their source (`*.pa.yaml`) in the browser, with a Power Fx interpreter and fake data sources, so an app can be looked at without Power Apps or a Microsoft account.
 
 - Run it: `npm ci && npm run dev`, then **Open app folder…** and pick a folder with `.pa.yaml` files.
-- Or **Open package…** and pick an exported app (`.msapp`) or a solution (`.zip`). Tables whose rows are not in the package get made-up ones, and the app says so.
+- Or **Open package…** and pick an exported app (`.msapp`) or a solution (`.zip`). A solution or repository that keeps its apps unpacked (`CanvasApps/src`, `Src/*.fx.yaml`) works too, as a folder or zipped. Tables whose rows are not in the package get made-up ones, connectors and flows answer with made-up rows of the shape the package describes, and the app says so.
 - Fake data and connectors: [aidocs/local-first-renderer.md](aidocs/local-first-renderer.md).
 - Open an app from a link, or host a preview of one on a static site such as GitHub Pages: [docs/hosting-an-app.md](docs/hosting-an-app.md).
 
@@ -14,7 +14,7 @@ Renders Power Apps canvas apps from their source (`*.pa.yaml`) in the browser, w
 - A refused save or an error that no formula handles shows a banner at the top, as Power Apps does.
 - `npm run check:player` starts the renderer, opens [examples/player-check](examples/player-check) and tests all of this in a browser. It needs Playwright with Chromium.
 - `npm run check:package` does the same for packaged apps, with a small one it makes itself.
-- `npm run try:apps -- <folder>` opens every package in a folder, visits every screen and lists what each app needs that the player lacks. [docs/open-source-apps.md](docs/open-source-apps.md) has the result for 212 public apps.
+- `npm run try:apps -- <folder>` opens every package in a folder, visits every screen and lists what each app needs that the player lacks; `--press` also presses what can be pressed. [docs/open-source-apps.md](docs/open-source-apps.md) has the result for 344 public apps.
 
 ---
 

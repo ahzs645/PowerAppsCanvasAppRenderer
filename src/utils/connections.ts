@@ -199,6 +199,13 @@ export function applyConnectionsConfig(store: Store, config: ConnectionsConfig |
   }
 }
 
+/** Whether the player answers this operation itself, without an entry in connectorResponses. */
+export const hasOwnAnswer = (connector: string, op: string): boolean => {
+  const key = connector.toLowerCase(), called = op.toLowerCase();
+  const ops = key === 'office365users' ? office365UsersConnector({}).ops : key === 'office365outlook' || key === 'office365' ? outlookConnector({ outbox: [] } as unknown as Store).ops : {};
+  return called in ops || called.replace(/_?(v\d)$/, '_$1') in ops;
+};
+
 /** Parses a connections config JSON string, tolerating empty / invalid input. */
 export function parseConnectionsConfig(text: string | null | undefined): ConnectionsConfig | null {
   if (!text || !text.trim()) return null;

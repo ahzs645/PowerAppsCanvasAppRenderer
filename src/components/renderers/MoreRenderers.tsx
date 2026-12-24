@@ -120,14 +120,20 @@ export const TimerRenderer: React.FC<P> = ({ props }) => {
     const now = React.useRef(props);
     React.useLayoutEffect(() => { now.current = props; });
     const asked = props.Start === true;
-    const before = React.useRef<boolean | null>(null);
+    const before = React.useRef<boolean | null>(null), itself = props.AutoStart === true, was = React.useRef<boolean | null>(null);
     React.useEffect(() => {
         if (before.current === asked) return;
-        const auto = before.current === null && props.AutoStart === true;
+        const auto = before.current === null && itself;
         before.current = asked;
         setRunning(asked || auto);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [asked]);
+    // Many apps let AutoStart turn true when a screen is ready, to start the timer then.
+    React.useEffect(() => {
+        const late = was.current === false && itself;
+        was.current = itself;
+        if (late) setRunning(true);
+    }, [itself]);
     const again = `${props.Reset === true}:${props._resets}`;
     React.useEffect(() => { elapsed.current = 0; now.current._setLive?.({ Value: 0 }, true); }, [again]);
     React.useEffect(() => {

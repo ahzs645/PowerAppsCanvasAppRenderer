@@ -32,6 +32,7 @@ import {
 import {
     PenRenderer, AutoWidthLabelRenderer, ElevationRenderer, KitIconRenderer, KeyedRenderer, SearchBoxRenderer, DetailsListRenderer, PersonaRenderer, HeaderRenderer, CardRenderer, InfoButtonRenderer, ShimmerRenderer, FilesRenderer,
 } from './renderers/KitRenderers';
+import { PickRenderer, MicrophoneRenderer, PdfRenderer } from './renderers/InputRenderers';
 
 /** The gallery row or component instance the control sits in. */
 const ScopeContext = React.createContext<Scope | undefined>(undefined);
@@ -54,7 +55,7 @@ interface ControlMapperProps {
 
 const KNOWN_TYPES = new Set(['label', 'button', 'textinput', 'icon', 'toggle', 'image', 'gallery', 'datepicker', 'rectangle', 'groupcontainer', 'dropdown', 'combobox', 'form', 'typeddatacard', 'screen', 'circle', 'text', 'canvascomponent',
     'htmltext', 'checkbox', 'slider', 'rating', 'radio', 'listbox', 'tablist', 'timer', 'progress', 'spinner', 'link', 'badge', 'shape', 'piechart', 'barchart', 'linechart', 'legend', 'datatable', 'datatablecolumn', 'richtext', 'audio', 'video', 'nothing',
-    'peninput', 'autowidthlabel', 'elevation', 'kiticon', 'pivot', 'nav', 'commandbar', 'contextmenu', 'subwaynav', 'breadcrumb', 'taglist', 'searchbox', 'detailslist', 'persona', 'facepile', 'shimmer', 'card', 'header', 'infobutton', 'attachments', 'addmedia']);
+    'peoplepicker', 'tagpicker', 'microphone', 'pdfviewer', 'peninput', 'autowidthlabel', 'elevation', 'kiticon', 'pivot', 'nav', 'commandbar', 'contextmenu', 'subwaynav', 'breadcrumb', 'taglist', 'searchbox', 'detailslist', 'persona', 'facepile', 'shimmer', 'card', 'header', 'infobutton', 'attachments', 'addmedia']);
 
 /** What other controls read from an input before anyone has touched it. */
 const KEYED = { pivot: 'tabs', nav: 'nav', commandbar: 'bar', contextmenu: 'menu', subwaynav: 'steps', breadcrumb: 'path', taglist: 'tags' } as const;
@@ -228,7 +229,8 @@ const ControlMapper: React.FC<ControlMapperProps> = ({
     // Visibility (undefined / blank -> hidden, matching Power Apps).
     if (control.Visible !== undefined) {
         const v = evaluatedControl.Visible;
-        if (v === false || v === null || v === undefined || v === '' || v === 0 || v === 'false') return type === 'timer' ? <div style={{ display: 'none' }}><TimerRenderer props={{ ...evaluatedControl, _itemContext: itemContext, _onAction: execute, _setLive: (values: any, quiet?: boolean) => setLive(key, values, quiet), _resets: store.resets[key] ?? 0, _watched: store.wanted.has(key) }} /></div> : null; // a hidden timer still runs
+        if (v === false || v === null || v === undefined || v === '' || v === 0 || v === 'false') return type === 'timer' ? <div style={{ display: 'none' }}><TimerRenderer props={{ ...evaluatedControl, _itemContext: itemContext, _onAction: execute, _setLive: (values: any, quiet?: boolean) => setLive(key, values, quiet), _resets: store.resets[key] ?? 0, _watched: store.wanted.has(key) }} /></div> // a hidden timer still runs, and so do those in a hidden container
+            : <>{component || scope?.gallery ? null : timersIn(control).map(t => <ControlMapper key={t.ControlName} control={{ ...t, Visible: '=false' }} parentProps={parentForChildren} itemContext={itemContext} appId={appId} appImages={appImages} />)}</>;
     }
 
     const isHighlighted = highlightedControls?.has(control.ControlName);
@@ -243,7 +245,7 @@ const ControlMapper: React.FC<ControlMapperProps> = ({
         height: type === 'screen' ? '100%' : grows || fills && upright || stretched && !upright ? 'auto' : evaluatedControl.Height,
         alignSelf: placed && !stretched ? (/center/i.test(align) ? 'center' : /end/i.test(align) ? 'flex-end' : /start/i.test(align) ? 'flex-start' : 'auto') as React.CSSProperties['alignSelf'] : undefined,
         onSize: measures ? onSize : undefined,
-        spills: type === 'infobutton' || type === 'contextmenu' || type === 'commandbar',
+        spills: type === 'infobutton' || type === 'contextmenu' || type === 'commandbar' || type === 'peoplepicker' || type === 'tagpicker',
         minWidth: placed && !fills ? undefined : evaluatedControl.LayoutMinWidth,
         minHeight: placed && !fills ? undefined : evaluatedControl.LayoutMinHeight,
         fillPortions: evaluatedControl.FillPortions !== undefined ? Number(evaluatedControl.FillPortions) : undefined,
@@ -399,6 +401,10 @@ const ControlMapper: React.FC<ControlMapperProps> = ({
         case 'infobutton': Renderer = <InfoButtonRenderer props={extendedProps} />; break;
         case 'shimmer': Renderer = <ShimmerRenderer props={extendedProps} />; break;
         case 'attachments': Renderer = <FilesRenderer props={extendedProps} />; break;
+        case 'peoplepicker': Renderer = <PickRenderer props={extendedProps} people />; break;
+        case 'tagpicker': Renderer = <PickRenderer props={extendedProps} />; break;
+        case 'microphone': Renderer = <MicrophoneRenderer props={extendedProps} />; break;
+        case 'pdfviewer': Renderer = <PdfRenderer props={extendedProps} />; break;
         case 'peninput': Renderer = <PenRenderer props={extendedProps} />; break;
         case 'addmedia': Renderer = <FilesRenderer props={extendedProps} picture />; break;
         case 'htmltext': Renderer = <HtmlRenderer props={extendedProps} />; break;
@@ -455,6 +461,12 @@ const ControlMapper: React.FC<ControlMapperProps> = ({
         </PositionWrapper>
     );
 };
+
+/** The timers in a container, not those in a gallery or component. */
+function timersIn(control: any): any[] {
+    if (!['groupcontainer', 'screen'].includes(String(control.As).toLowerCase())) return [];
+    return (control._Children ?? []).flatMap((c: any) => (c.As === 'timer' ? [c] : timersIn(c)));
+}
 
 /** One row of a gallery: its controls are its own, and a flexible one is as high as what is in it. */
 const GalleryRow: React.FC<any> = ({ control, galleryKey, scope, item, index, parentProps, flexible, style, onClick, onClickCapture, ...rest }) => {

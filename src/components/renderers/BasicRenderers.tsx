@@ -172,6 +172,7 @@ import {
     WrenchRegular,
     ZoomInRegular,
     ZoomOutRegular,
+    ThumbLikeFilled, ArrowUndoRegular, RibbonRegular, HeartPulseRegular, CircleHalfFillRegular, TaskListSquareLtrRegular, NumberSymbolRegular,
 } from '@fluentui/react-icons';
 import { ImageUpload } from './ImageUpload';
 import { safeHtml } from '../../utils/html';
@@ -207,6 +208,13 @@ const ICON_MAP: Record<string, React.FC<any>> = {
     cut: CutRegular,
     paste: ClipboardPasteRegular,
     like: ThumbLikeRegular,
+    thumbsupfilled: ThumbLikeFilled,
+    undo: ArrowUndoRegular,
+    ribbon: RibbonRegular,
+    health: HeartPulseRegular,
+    halffilledcircle: CircleHalfFillRegular,
+    listscrollwatchlist: TaskListSquareLtrRegular,
+    trendinghashtag: NumberSymbolRegular,
     likedislike: ThumbLikeRegular,
     dislike: ThumbDislikeRegular,
     crop: CropRegular,
@@ -702,6 +710,9 @@ export const TextInputRenderer: React.FC<{ props: any }> = ({ props }) => {
             color: props.Color,
             fontFamily: props.Font,
             fontSize: `${(Number(props.Size) || 14) * textScale}px`,
+            // Room that the app keeps free, mostly for an icon it puts on top. The usual 12 is already there.
+            paddingLeft: Number(props.PaddingLeft) > 12 ? Number(props.PaddingLeft) - 2 : undefined,
+            paddingRight: Number(props.PaddingRight) > 12 ? Number(props.PaddingRight) - 2 : undefined,
         },
     };
 

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useRef, useState, useCallback, type ReactNode } from 'react';
+import React, { createContext, useContext, useRef, useLayoutEffect, useState, useCallback, type ReactNode } from 'react';
 import { startingValues } from '../utils/starting';
 import { Evaluator, createStore, noteProblem, parseFormula, parseFormulas, type Store, type Host, type Scope } from '../utils/powerfx';
 import { applyConnectionsConfig, type ConnectionsConfig } from '../utils/connections';
@@ -47,7 +47,7 @@ interface PowerFxProviderProps {
 }
 
 /** How many times in a row the screen is drawn again because a control that a formula reads has moved or changed. */
-const MAX_SETTLE = 150;
+const MAX_SETTLE = 60;
 /** Select() calls that one press may lead to. Two buttons that select each other would never end. */
 const MAX_SELECTS = 1000;
 
@@ -171,6 +171,9 @@ export const PowerFxProvider: React.FC<PowerFxProviderProps> = ({ children, onNa
     }, []);
 
     const settleRef = useRef(0);
+    // Many controls may change in one drawing: together they ask for one more, and count as one.
+    const askedRef = useRef(false);
+    useLayoutEffect(() => { askedRef.current = false; }, [version]);
     const evaluate = useCallback((expression: string, self?: any, parent?: any, itemContext?: any, scope?: Scope) => {
         if (typeof expression !== 'string') return expression;
         const ev = new Evaluator(storeRef.current, hostRef.current!, { Self: self, Parent: parent, ThisItem: itemContext, User: user }, scope);
@@ -196,6 +199,8 @@ export const PowerFxProvider: React.FC<PowerFxProviderProps> = ({ children, onNa
         if (onSelect) store.onSelects[name] = onSelect; else delete store.onSelects[name];
         // Another control's formula reads this one, and it has changed: draw again.
         if (!place?.quiet && store.wanted.has(name) && differs(before, props) && settleRef.current < MAX_SETTLE) {
+            if (askedRef.current) return;
+            askedRef.current = true;
             settleRef.current++;
             // React stops a long run of updates inside one another, so every so often the run starts afresh.
             if (settleRef.current % 15) setTick(t => t + 1); else setTimeout(() => setTick(t => t + 1), 0);

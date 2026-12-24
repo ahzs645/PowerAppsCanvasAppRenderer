@@ -13,6 +13,8 @@ import { parseConnectionsConfig, type ConnectionsConfig } from './utils/connecti
 import defaultYaml from './default.yaml?raw';
 import defaultConnections from './default-connections.json';
 import { fetchRemoteApp, readLinkOptions } from './utils/remoteApp';
+import { folderOf, unpackedApps } from './utils/unpacked';
+import type { Zip } from './utils/zip';
 import { openPackage } from './utils/msapp';
 
 interface AppState extends LoadedApp { title: string; }
@@ -39,17 +41,19 @@ const ZOOM_OPTIONS: { label: string; value: 'fit' | number }[] = [
 const inputStyle: React.CSSProperties = { background: '#1c2030', color: '#e8eaed', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 6, padding: '4px 6px', fontSize: 12 };
 
 const PA_RE = /\.pa\.ya?ml$/i;
+/** A dropped or chosen folder that holds an app unpacked in the older format. */
+const unpackedIn = (files: { path: string; file: File }[]): Zip | null => { const folder = folderOf(files); return unpackedApps(folder.names).length ? folder : null; };
 const PACKAGE_RE = /\.(msapp|zip)$/i;
 
 // Recursively collect *.pa.yaml + connections.json files from a drag-drop DataTransfer.
-async function filesFromDataTransfer(dt: DataTransfer): Promise<{ files: { name: string; text: string }[]; packed: File | null }> {
-    const out: File[] = [];
+async function filesFromDataTransfer(dt: DataTransfer): Promise<{ files: { name: string; text: string }[]; packed: File | null; unpacked: Zip | null }> {
+    const out: File[] = [], places = new Map<File, string>();
     const roots = Array.from(dt.items || [])
         .map(it => (it.webkitGetAsEntry ? it.webkitGetAsEntry() : null))
         .filter(Boolean) as any[];
 
     const readEntry = (entry: any): Promise<File[]> => new Promise(resolve => {
-        if (entry.isFile) entry.file((f: File) => resolve([f]), () => resolve([]));
+        if (entry.isFile) entry.file((f: File) => { places.set(f, entry.fullPath); resolve([f]); }, () => resolve([]));
         else if (entry.isDirectory) {
             const reader = entry.createReader();
             const acc: any[] = [];
@@ -65,7 +69,8 @@ async function filesFromDataTransfer(dt: DataTransfer): Promise<{ files: { name:
     else out.push(...Array.from(dt.files || []));
 
     const wanted = out.filter(f => (PA_RE.test(f.name) || CONN_RE.test(f.name)) && !f.name.startsWith('_'));
-    return { files: await Promise.all(wanted.map(async f => ({ name: f.name, text: await f.text() }))), packed: wanted.length ? null : out.find(f => PACKAGE_RE.test(f.name)) ?? null };
+    const unpacked = unpackedIn(out.map(file => ({ path: places.get(file) ?? file.name, file })));
+    return { unpacked, files: await Promise.all(wanted.map(async f => ({ name: f.name, text: await f.text() }))), packed: wanted.length ? null : out.find(f => PACKAGE_RE.test(f.name)) ?? null };
 }
 
 const Preview: React.FC = () => {
@@ -89,7 +94,7 @@ const Preview: React.FC = () => {
     const [loadError, setLoadError] = React.useState<string | null>(null);
     const fileInputRef = React.useRef<HTMLInputElement>(null);
     // The package the app came from, when it holds several apps.
-    const [bundle, setBundle] = React.useState<{ buffer: ArrayBuffer; name: string; apps: string[]; at: number } | null>(null);
+    const [bundle, setBundle] = React.useState<{ buffer: ArrayBuffer | Zip; name: string; apps: string[]; at: number } | null>(null);
     const [note, setNote] = React.useState<string | null>(null);
 
     // Fake connections / data sources (editable JSON; bundled default to start).
@@ -180,8 +185,8 @@ const Preview: React.FC = () => {
         setAppKey(k => k + 1);
     }, [connConfig, firstScreen, settings.user, settings.params]);
 
-    const loadPackage = React.useCallback(async (buffer: ArrayBuffer, name: string, which = 0, screen?: string | null) => {
-        const { connections, madeUp, others, size: canvas, ...loaded } = await openPackage(buffer, name, which);
+    const loadPackage = React.useCallback(async (buffer: ArrayBuffer | Zip, name: string, which = 0, screen?: string | null) => {
+        const { connections, madeUp, answered, others, size: canvas, ...loaded } = await openPackage(buffer, name, which);
         setLoadError(null);
         setApp(old => { for (const url of Object.values(old.media ?? {})) if (url.startsWith('blob:')) URL.revokeObjectURL(url); return loaded; });
         setConnText(JSON.stringify(connections, null, 2));
@@ -191,14 +196,18 @@ const Preview: React.FC = () => {
         setSettings(next);
         setActiveScreen(screen && loaded.names.includes(screen) ? screen : firstScreen(loaded, connections, next.user, next.params));
         setBundle({ buffer, name, apps: others, at: which });
-        setNote(madeUp.length ? `The package does not hold the data of ${madeUp.length === 1 ? madeUp[0] : `${madeUp.length} tables`}, so ${madeUp.length === 1 ? 'it has' : 'they have'} made-up rows. Change them under the sources button.` : null);
+        const told = [
+            madeUp.length ? `the data of ${madeUp.length === 1 ? madeUp[0] : `${madeUp.length} tables`}` : '',
+            answered.length ? `what ${answered.length === 1 ? answered[0] : `${answered.length} connectors, flows or AI models`} would answer` : '',
+        ].filter(Boolean).join(', or ');
+        setNote(told ? `The package does not hold ${told}, so made-up ones stand in. Change them under the sources button.` : null);
         setSelectedControlName(null);
         setKept(null);
         setBanners([]);
         trail.current = [];
         setAppKey(k => k + 1);
     }, [firstScreen, link.size, settings]);
-    const tryPackage = React.useCallback(async (read: () => Promise<ArrayBuffer>, name: string, which = 0) => {
+    const tryPackage = React.useCallback(async (read: () => Promise<ArrayBuffer | Zip>, name: string, which = 0) => {
         try { await loadPackage(await read(), name, which); setRemote(null); setStatus('ready'); }
         catch (err) { setLoadError(`Could not open ${name}: ${err instanceof Error ? err.message : String(err)}`); }
     }, [loadPackage]);
@@ -240,7 +249,8 @@ const Preview: React.FC = () => {
         e.preventDefault();
         setDragOver(false);
         try {
-            const { files, packed } = await filesFromDataTransfer(e.dataTransfer);
+            const { files, packed, unpacked } = await filesFromDataTransfer(e.dataTransfer);
+            if (unpacked) { await tryPackage(async () => unpacked, 'dropped folder'); return; }
             if (packed) { await tryPackage(() => packed.arrayBuffer(), packed.name); return; }
             setRemote(null);
             loadFiles(files, 'dropped folder');
@@ -252,11 +262,13 @@ const Preview: React.FC = () => {
         const wanted = list.filter(f => (PA_RE.test(f.name) || CONN_RE.test(f.name)) && !f.name.startsWith('_'));
         const files = await Promise.all(wanted.map(async f => ({ name: f.name, text: await f.text() })));
         const root = (list[0] as any)?.webkitRelativePath?.split('/')[0];
+        const unpacked = unpackedIn(list.map(file => ({ path: file.webkitRelativePath || file.name, file })));
+        if (unpacked) { e.target.value = ''; await tryPackage(async () => unpacked, root || 'selected folder'); return; }
         setRemote(null);
         setStatus('ready');
         loadFiles(files, root || 'selected folder');
         e.target.value = '';
-    }, [loadFiles]);
+    }, [loadFiles, tryPackage]);
 
     const declared = React.useMemo(() => declaredNames(app), [app]);
     const controlNames = React.useMemo(() => namesOfControls(app.screens), [app.screens]);

@@ -18,12 +18,15 @@ export const startingValues = (type: string, props: any): Record<string, any> =>
         case 'detailslist': return { Selected: null, SelectedItems: [], EventName: '' };
         case 'searchbox': return { SearchText: String(props.SearchText ?? '') };
         case 'attachments': return { Attachments: Array.isArray(props.Items) ? props.Items : [] };
+        case 'microphone': return { Audio: null };
+        case 'peoplepicker': return { SelectedPeople: Array.isArray(props.Items) ? props.Items : [], SearchText: '', AutoHeight: Number(props.Height) || 32 };
+        case 'tagpicker': return { TagEvent: '', TagKey: '', TagDisplayName: '', SearchTerm: '', AutoHeight: Number(props.Height) || 32 };
         case 'peninput': return { Image: null };
         case 'addmedia': return { Media: null, FileName: '' };
         case 'datepicker': return { SelectedDate: props.SelectedDate ?? props.DefaultDate ?? null };
         case 'dropdown': { const row = defaultChoice(props); return { Selected: row, SelectedText: { Value: choiceText(row, props) } }; }
         case 'combobox': { const rows = defaultChoices(props); return { Selected: rows[rows.length - 1] ?? null, SelectedItems: rows }; }
-        case 'gallery': return { TemplateHeight: Number(props.TemplateSize) || 0, AllItemsCount: Array.isArray(props.Items) ? props.Items.length : 0, AllItems: props.Items, Selected: props.Default ?? props.Items?.[0] ?? null };
+        case 'gallery': return { [props.Variant === 'Horizontal' || /horizontal/i.test(String(props.Layout ?? '')) ? 'TemplateWidth' : 'TemplateHeight']: Number(props.TemplateSize) || 0, AllItemsCount: Array.isArray(props.Items) ? props.Items.length : 0, AllItems: props.Items, Selected: props.Default ?? props.Items?.[0] ?? null };
         default: return {};
     }
 };
