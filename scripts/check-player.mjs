@@ -123,6 +123,9 @@ await Promise.all([
   run('link', '&task=2&text=points', async ({ c, is, text }) => {
     await is('a parameter in the link picks the start screen and the row', text('lblTask'), 'Task Second');
     await is('text=points draws text a third larger', () => c('lblTask').locator('span').evaluate(el => getComputedStyle(el).fontSize), '18.6667px');
+    const look = n => () => c(n).locator('button').evaluate(el => { const s = getComputedStyle(el); return [s.backgroundColor, s.paddingLeft, el.tabIndex < 0 || el.disabled]; });
+    await is('a button in view mode keeps its colours and its padding, and cannot be reached', look('btnView'), ['rgb(1, 2, 3)', '40px', true]);
+    await is('a disabled button has its own colours', look('btnOff'), ['rgb(9, 9, 9)', '40px', true]);
   }),
 ]);
 await browser.close();

@@ -392,7 +392,7 @@ const Preview: React.FC = () => {
                     {status === 'ready' && <InspectContext.Provider value={inspect}>
                         {/* Outer reserves the scaled footprint; inner renders at true size and is transform-scaled. */}
                         <div style={{ width: size.w * scale, height: size.h * scale, flex: '0 0 auto' }}>
-                            <TextScaleContext.Provider value={settings.points ? POINTS : 1}><div style={{
+                            <TextScaleContext.Provider value={settings.points ? POINTS : 1}><div data-app-stage style={{
                                 width: size.w, height: size.h, position: 'relative', overflow: 'hidden',
                                 background: '#fff', boxShadow: '0 8px 40px rgba(0,0,0,0.5)',
                                 transform: `scale(${scale})`, transformOrigin: 'top left',

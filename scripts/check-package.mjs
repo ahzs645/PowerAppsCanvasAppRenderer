@@ -113,6 +113,59 @@ const asking = zip({
     { Name: 'Office365Users', Type: 'ServiceInfo', ...wadl('', '') }] }),
 });
 
+/** An app with controls that have their own code, and Microsoft's own that have a service behind them. */
+const property = (Name, Type, Usage, more = {}) => ({ Name, Type, Usage, DefaultValue: '', EnumValues: [], ...more });
+const described = (name, IsVirtual, Properties, Events, sets = {}) => ({ DynamicControlDefinitionJson: JSON.stringify({ ControlNamespace: 'Own', ControlConstructor: name, Properties: JSON.stringify(Properties), Events: JSON.stringify(Events.map(Name => ({ Name }))), CommonEvents: '[{"Name":"OnChange"}]',
+  Resources: JSON.stringify([{ Type: 3, Path: JSON.stringify({ Id: 'ManifestTemplate', Data: { IsVirtual, Properties: { DataSetDefinitions: sets } } }) }]) }) });
+const coded = (template, name, props, about) => { const made = placed(template, name, props); Object.assign(made.Template, about); return made; };
+const LIST = `var pcf_tools_1 = { List: function () {
+  var told, picked = '', self = this;
+  this.init = function (context, changed, state, box) {
+    told = changed; self.box = box; box.innerHTML = '<p class="say"></p><button class="one">Pick</button><button class="two">Event</button><button class="three">Menu</button><button class="four">Leave</button>';
+    box.querySelector('.one').onclick = function () { picked = 'second'; self.rows.setSelectedRecordIds([self.rows.sortedRecordIds[1]]); told(); };
+    box.querySelector('.two').onclick = function () { picked = 'by event'; self.context.events.OnGo(); };
+    box.querySelector('.three').onclick = function () { var m = document.createElement('div'); m.className = 'menu'; m.textContent = 'Menu item'; m.style.cssText = 'position:absolute;left:0;top:500px;width:200px;height:80px;background:#ffd'; m.onclick = function () { m.remove(); picked = 'from menu'; told(); }; document.body.appendChild(m); };
+    box.querySelector('.four').onclick = function () { location.href = 'http://127.0.0.1:5199/secret?' + picked; };
+    self.tried = [];
+    var tried = function (what) { return function () { self.tried.push(what); self.updateView(self.context); }; };
+    fetch('http://127.0.0.1:5199/').then(tried('fetched'), tried('no network'));
+    try { window.parent.parent.document.title = 'taken'; self.tried.push('reached the page'); } catch (e) { self.tried.push('no page'); }
+    localStorage.setItem('a', '1');
+  };
+  this.updateView = function (context) {
+    self.context = context; self.rows = context.parameters.things; var p = context.parameters;
+    self.box.querySelector('.say').textContent = [p.Title.raw, p.Many.raw + 1, p.Kind.raw, p.On.raw === true, self.rows.sortedRecordIds.map(function (id) { return self.rows.records[id].getValue('NameColumn'); }).join('+'), context.resources.getString('hello'), context.mode.allocatedWidth, getComputedStyle(self.box.querySelector('.say')).color, self.tried.slice().sort().join('+')].join('|');
+  };
+  this.getOutputs = function () { return { Picked: picked }; }; this.destroy = function () {};
+} };
+if (window.ComponentFramework && window.ComponentFramework.registerControl) { ComponentFramework.registerControl('Own.List', pcf_tools_1.List); }`;
+const SHOWN = `var pcf_tools_2 = (function (React, Fluent) { return { Shown: function () {
+  var told, n = 0; this.init = function (c, changed) { told = changed; };
+  this.updateView = function (c) { return React.createElement(Fluent.PrimaryButton, { text: c.parameters.Title.raw + ' ' + React.version, onClick: function () { n++; told(); } }); };
+  this.getOutputs = function () { return { Times: n }; }; this.destroy = function () {};
+} }; })(Reactv16, FluentUIReactv8290);
+ComponentFramework.registerControl('Own.Shown', pcf_tools_2.Shown);`;
+row = 0;
+const own = control('screen', 'Own', {}, [
+  coded('own_Own.List', 'list', { Height: 90, Title: '"T" & varBig', Many: '4', Kind: "'Own.List.Kind'.Large", On: 'true', Items: 'People', NameColumn: '"Name"', OnGo: 'Set(varWent, "went " & list.Picked)', OnChange: 'Set(varChanged, list.Picked & " " & list.Selected.Team)' },
+    described('List', false, [property('Title', 6, 0), property('Many', 16, 0), property('Kind', 1, 0, { EnumValues: [{ Name: 'Small', Value: '1' }, { Name: 'Large', Value: '2' }] }), property('On', 20, 0), property('Picked', 6, 1), property('Items', 26, 0), property('Selected', 5, 1, { PassThroughProperty: 'Items' }), property('NameColumn', 3, 2, { ParentDataSetName: 'Items' })], ['OnGo'], { things: { Primary: true } })),
+  control('label', 'lblGap', { X: 900, Y: 700, Width: 10, Height: 10 }), control('label', 'lblGap2', { X: 920, Y: 700, Width: 10, Height: 10 })]);
+row = 3;
+own.Children.push(
+  label('lblOwn', 'varChanged & "|" & varWent'), placed('button', 'btnBig', { Text: '"Bigger"', OnSelect: 'Set(varBig, "itle")' }),
+  coded('own_Own.Shown', 'shown', { Title: '"Press"' }, described('Shown', true, [property('Title', 6, 0), property('Times', 16, 1)], [])), label('lblShown', 'shown.Times & ""'),
+  placed('PowerAppsOneGrid', 'grid', { Items: 'People', Height: 190 }, [control('PowerAppsOneGridTemplate_dataField', 'gA', { FieldName: '"Name"', HeaderText: '"Who"', Order: 1 }), control('PowerAppsOneGridTemplate_dataField', 'gB', { FieldName: '"Team"', Order: 2 })]));
+row = 13;
+own.Children.push(label('lblGrid', 'grid.Selected.Name'), placed('ViewInMR', 'mr', { Text: '"Look"', Source: '""', OnChange: 'Set(varPhotos, CountRows(mr.Photos) & Left(First(mr.Photos).ImageURI, 10))' }), label('lblPhotos', 'varPhotos'),
+  label('lblUse', 'Blog.GetPost(Max(1, 2)).title & "|" & Blog.GetPost(1).words'));
+row = 19;
+own.Children.push(placed('Chatbot', 'chat', { Height: 300, HeaderLabel: '"Ask me"' }), control('ObjectDetector', 'eye', { X: 700, Y: 10, Width: 400, Height: 300, OnChange: 'Set(varSeen, Concat(eye.Results, TagName, "+") & CountRows(eye.GroupedResults))' }), control('label', 'lblSeen', { X: 700, Y: 320, Width: 300, Height: 30, Text: 'varSeen' }));
+const owning = zip({
+  'Properties.json': file({ Name: 'Own code', DocumentLayoutWidth: 1366, DocumentLayoutHeight: 768 }), 'Controls\\4.json': file({ TopParent: own }),
+  'Resources\\Controls\\Own.List.bundle.js': LIST, 'Resources\\Controls\\css\\Own.List.list.css': '.say{color:rgb(1,2,3);margin:0;font-size:9px}', 'Resources\\Controls\\strings\\Own.List.words.1033.json': '{"hello":"Hallo"}', 'Resources\\Controls\\Own.Shown.bundle.js': SHOWN,
+  'References\\DataSources.json': file({ DataSources: [{ Name: 'People', Type: 'StaticDataSourceInfo', Data: JSON.stringify([{ Name: 'Cy', Team: 'B' }, { Name: 'Ann', Team: 'A' }, { Name: 'Ben', Team: 'A' }]) }] }),
+});
+
 /** The same kind of app, unpacked for source control in the older format. */
 const unpacked = {
   'CanvasManifest.json': JSON.stringify({ Properties: { Name: 'Unpacked', DocumentLayoutWidth: 1366, DocumentLayoutHeight: 768, DocumentLayoutOrientation: 'landscape' }, ScreenOrder: ['Second/One', 'Main'] }),
@@ -133,7 +186,7 @@ async function run(name, buffer, body, fileName = 'check.msapp') {
   const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
   const errors = [], lines = [];
   page.on('pageerror', e => errors.push(String(e)));
-  page.on('console', m => { if (m.type() === 'error' && !/favicon|404/.test(m.text())) errors.push(m.text().slice(0, 300)); });
+  page.on('console', m => { if (m.type() === 'error' && !/favicon|404|Content Security Policy|Permissions policy/.test(m.text())) errors.push(m.text().slice(0, 300)); });
   const c = n => page.locator(`[data-control-name="${n}"]`);
   const is = async (what, read, want) => {
     let got;
@@ -228,6 +281,38 @@ await Promise.all([
     await is('a people picker searches and keeps who is chosen', text('lblWho'), 'Grace Hopper');
     await press('btnNothing');
     await is('a formula of comments only does nothing', async () => { const b = page.getByRole('button', { name: /^\d+ problems?$/ }); if (await b.count()) { await b.click(); return page.locator('[aria-label=Problems] li').allInnerTexts(); } return []; }, []);
+  }),
+  run('own code', owning, async ({ page, c, is, text, press }) => {
+    const inside = n => c(n).frameLocator('iframe').frameLocator('iframe');
+    const went = []; page.on('request', r => { if (/secret/.test(r.url())) went.push(r.url()); });
+    await is('a code component runs, gets its values and can reach neither the network nor the page', () => inside('list').locator('.say').innerText(), 'T|5|2|true|Cy+Ann+Ben|Hallo|320|rgb(1, 2, 3)|no network+no page');
+    await press('btnBig');
+    await is('it is told when a value changes', () => inside('list').locator('.say').innerText().then(t => t.split('|')[0]), 'Title');
+    await inside('list').locator('.one').click();
+    await is('what it holds and the row it chose can be read', text('lblOwn'), 'second A|');
+    await inside('list').locator('.two').click();
+    await is('its own events run their formula', async () => (await text('lblOwn')()).split('|')[1], 'went by event');
+    await inside('list').locator('.three').click();
+    await is('a menu that opens outside its box can be pressed', async () => { await inside('list').locator('.menu').click({ timeout: 1500 }).catch(() => {}); return (await text('lblOwn')()).split('|')[0]; }, 'from menu A');
+    await press('btnBig');
+    await inside('shown').getByRole('button').click();
+    await is('one made with React and Fluent UI gets the versions it expects', async () => [await inside('shown').getByRole('button').innerText(), await text('lblShown')()], ['Press 16.14.0', '1']);
+    await is('a grid has the columns the app chose', () => c('grid').locator('th').allInnerTexts(), ['Who', 'Team']);
+    await c('grid').getByRole('button', { name: 'Who' }).click();
+    await is('it sorts when a title is pressed', () => c('grid').locator('tbody td:first-child').allInnerTexts(), ['Ann', 'Ben', 'Cy']);
+    await c('grid').locator('tbody tr').nth(1).click();
+    await is('and gives the row that is chosen', text('lblGrid'), 'Ben');
+    await is('a connector that was left out of the package answers with what the app reads', text('lblUse'), 'title 1|words 1');
+    await c('chat').getByLabel('Message').fill('Hello?'); await c('chat').getByRole('button', { name: 'Send' }).click();
+    await is('a chatbot shows what was typed, and says that no bot is there', () => c('chat').getByText('(no bot, no answer)').count(), 1);
+    await c('eye').locator('input[type=file]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+    await c('eye').getByLabel('What the model would find').fill('Cat, Dog, Cat'); await c('eye').getByRole('button', { name: 'Find' }).click();
+    await is('an object detector finds what the tester says', text('lblSeen'), 'Cat+Dog+Cat2');
+    await press('mr'); await page.getByRole('button', { name: /^Take picture/ }).click(); await page.waitForTimeout(400); await page.getByRole('button', { name: /^Take picture/ }).click(); await page.getByRole('button', { name: 'Done' }).click();
+    await is('a model can be looked at and photographed', async () => /^[12]data:image$/.test(await text('lblPhotos')()), true);
+    await is('there is nothing the player lacks', () => page.getByRole('button', { name: /^\d+ problems?$/ }).innerText(), '0 problems');
+    await inside('list').locator('.four').click(); await page.waitForTimeout(500);
+    await is('a component cannot take data out by going to another address', async () => went, []);
   }),
   run('unpacked', zip(Object.fromEntries(Object.entries(unpacked).map(([n, v]) => [`repo/MyApp_src/${n}`, v]))), async ({ page, is, text, c }) => {
     await is('the order of the screens is the app\'s', () => page.locator('header select option').allInnerTexts().then(t => t.slice(0, 2)), ['Second/One', 'Main']);

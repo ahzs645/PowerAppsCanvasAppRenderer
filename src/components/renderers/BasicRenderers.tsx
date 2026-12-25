@@ -495,6 +495,9 @@ export const toDisplay = (v: any): string => {
 /** DisplayMode arrives as Disabled or as DisplayMode.Disabled. */
 export const isOff = (props: any) => /disabled|view/i.test(String(props.DisplayMode ?? ''));
 
+/** View mode: it looks as usual and cannot be pressed. */
+const isViewOnly = (props: any) => /view/i.test(String(props.DisplayMode ?? ''));
+
 /** Drop down and combo box: one list of the rows in Items. */
 const ChoiceRenderer: React.FC<{ props: any; combo?: boolean }> = ({ props, combo }) => {
     const textScale = useTextScale();
@@ -638,13 +641,18 @@ export const ButtonRenderer: React.FC<{ props: any }> = ({ props }) => {
                     (appStr.includes('primary') ? 'primary' :
                         (effectiveFill === 'transparent' || effectiveFill === undefined ? 'transparent' : 'primary')))));
 
+    // Power Apps greys a disabled button out. One in view mode keeps its own colours and only does nothing.
     const isDisabled = isOff(props);
+    const isGrey = isDisabled && !isViewOnly(props);
+    const room = (value: any) => (value != null && Number.isFinite(Number(value)) ? `${Number(value)}px` : undefined);
 
     return (
         <FluentButton
             aria-label={typeof props.AccessibleLabel === 'string' && props.AccessibleLabel ? props.AccessibleLabel : undefined}
             appearance={appearance as any}
-            disabled={isDisabled}
+            disabled={isGrey}
+            aria-disabled={isDisabled || undefined}
+            tabIndex={isDisabled ? -1 : undefined}
             onMouseEnter={() => !isDisabled && setIsHovered(true)}
             onMouseLeave={() => { setIsHovered(false); setIsPressed(false); }}
             onMouseDown={() => !isDisabled && setIsPressed(true)}
@@ -658,9 +666,9 @@ export const ButtonRenderer: React.FC<{ props: any }> = ({ props }) => {
             style={{
                 width: '100%',
                 height: '100%',
-                backgroundColor: !isDisabled ? (effectiveFill !== 'transparent' ? effectiveFill : undefined) : props.DisabledFill,
-                color: !isDisabled ? (effectiveColor || undefined) : props.DisabledColor,
-                border: (props.BorderThickness > 0 && effectiveBorderColor) ? `${props.BorderThickness}px solid ${isDisabled ? props.DisabledBorderColor || effectiveBorderColor : effectiveBorderColor}` : 'none',
+                backgroundColor: !isGrey ? (effectiveFill !== 'transparent' ? effectiveFill : undefined) : props.DisabledFill,
+                color: !isGrey ? (effectiveColor || undefined) : props.DisabledColor,
+                border: (props.BorderThickness > 0 && effectiveBorderColor) ? `${props.BorderThickness}px solid ${isGrey ? props.DisabledBorderColor || effectiveBorderColor : effectiveBorderColor}` : 'none',
                 fontSize: `${fontSize}px`,
                 minWidth: 0, // Fluent keeps a button at 96px or more, and a narrower one was cut off
                 fontWeight: fontWeight as any,
@@ -672,7 +680,12 @@ export const ButtonRenderer: React.FC<{ props: any }> = ({ props }) => {
                 display: 'flex',
                 alignItems: String(props.VerticalAlign ?? '').toLowerCase().includes('bottom') ? 'flex-end' : (String(props.VerticalAlign ?? '').toLowerCase().includes('top') ? 'flex-start' : 'center'),
                 justifyContent: String(props.Align ?? '').toLowerCase().includes('right') ? 'flex-end' : (String(props.Align ?? '').toLowerCase().includes('left') ? 'flex-start' : 'center'),
-                paddingRight: props.PaddingRight ? `${props.PaddingRight}px` : undefined,
+                paddingTop: room(props.PaddingTop),
+                paddingRight: room(props.PaddingRight),
+                paddingBottom: room(props.PaddingBottom),
+                paddingLeft: room(props.PaddingLeft),
+                lineHeight: 1.25,
+                cursor: isDisabled ? 'default' : undefined,
             }}
         >
             {props.Text == null ? (props._Packaged ? '' : 'Button') : toDisplay(props.Text)}

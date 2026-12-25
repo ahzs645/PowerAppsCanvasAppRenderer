@@ -35,7 +35,8 @@ async function tryOne(file, which = 0) {
   let more = 0, doing = '';
   page.on('dialog', d => d.dismiss().catch(() => {})); page.on('popup', p => p.close().catch(() => {}));
   page.on('pageerror', e => r.errors.push(doing + String(e).slice(0, 200)));
-  page.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED|Failed to load|404|favicon/.test(m.text())) r.errors.push(doing + m.text().slice(0, 200)); });
+  // "Content Security Policy": a code component wanted something from the web, which its sealed frame refuses.
+  page.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED|Failed to load|404|favicon|Content Security Policy|Permissions policy/.test(m.text())) r.errors.push(doing + m.text().slice(0, 200)); });
   await page.route(u => u.host !== here && /^https?:$/.test(u.protocol), route => { r.refused++; return route.abort(); });
   try {
     await page.goto(base);

@@ -1,3 +1,4 @@
+import { codeStart } from './codeComponents';
 import { choiceText, defaultChoice, defaultChoices } from './choices';
 
 /** What a control holds before anyone touches it, under the names formulas read. */
@@ -27,6 +28,10 @@ export const startingValues = (type: string, props: any): Record<string, any> =>
         case 'dropdown': { const row = defaultChoice(props); return { Selected: row, SelectedText: { Value: choiceText(row, props) } }; }
         case 'combobox': { const rows = defaultChoices(props); return { Selected: rows[rows.length - 1] ?? null, SelectedItems: rows }; }
         case 'gallery': return { [props.Variant === 'Horizontal' || /horizontal/i.test(String(props.Layout ?? '')) ? 'TemplateWidth' : 'TemplateHeight']: Number(props.TemplateSize) || 0, AllItemsCount: Array.isArray(props.Items) ? props.Items.length : 0, AllItems: props.Items, Selected: props.Default ?? props.Items?.[0] ?? null };
+        case 'grid': return { Selected: null, SelectedItems: [] };
+        case 'objectdetector': return { Results: [], GroupedResults: [], OriginalImage: null };
+        case 'modelmr': return { Photos: [] };
+        case 'codecomponent': return codeStart(props);
         default: return {};
     }
 };

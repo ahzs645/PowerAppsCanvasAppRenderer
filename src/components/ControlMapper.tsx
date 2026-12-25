@@ -3,7 +3,10 @@ import PositionWrapper from './PositionWrapper';
 import { usePowerFx } from '../context/PowerFxContext';
 import { noteProblem, markRow, type Scope } from '../utils/powerfx';
 import { isBehavior } from '../utils/behavior';
+import { ChatbotRenderer, GridRenderer, MixedRealityRenderer, ModelRenderer, ObjectDetectorRenderer } from './renderers/ServiceRenderers';
+import { CodeComponentRenderer } from './renderers/CodeComponentRenderer';
 import { startingValues } from '../utils/starting';
+import { KNOWN_TYPES } from '../utils/drawn';
 import type { ComponentDefinition } from '../utils/parser';
 import {
     LabelRenderer,
@@ -53,9 +56,6 @@ interface ControlMapperProps {
     itemContext?: any;
 }
 
-const KNOWN_TYPES = new Set(['label', 'button', 'textinput', 'icon', 'toggle', 'image', 'gallery', 'datepicker', 'rectangle', 'groupcontainer', 'dropdown', 'combobox', 'form', 'typeddatacard', 'screen', 'circle', 'text', 'canvascomponent',
-    'htmltext', 'checkbox', 'slider', 'rating', 'radio', 'listbox', 'tablist', 'timer', 'progress', 'spinner', 'link', 'badge', 'shape', 'piechart', 'barchart', 'linechart', 'legend', 'datatable', 'datatablecolumn', 'richtext', 'audio', 'video', 'nothing',
-    'peoplepicker', 'tagpicker', 'microphone', 'pdfviewer', 'peninput', 'autowidthlabel', 'elevation', 'kiticon', 'pivot', 'nav', 'commandbar', 'contextmenu', 'subwaynav', 'breadcrumb', 'taglist', 'searchbox', 'detailslist', 'persona', 'facepile', 'shimmer', 'card', 'header', 'infobutton', 'attachments', 'addmedia']);
 
 /** What other controls read from an input before anyone has touched it. */
 const KEYED = { pivot: 'tabs', nav: 'nav', commandbar: 'bar', contextmenu: 'menu', subwaynav: 'steps', breadcrumb: 'path', taglist: 'tags' } as const;
@@ -91,6 +91,7 @@ const ControlMapper: React.FC<ControlMapperProps> = ({
     // Every property is worked out when something first asks for it, so Self.Width is ready for the property that reads it.
     const { evaluated: evaluatedControl, inside } = React.useMemo(() => {
         const self: any = { ControlName: control.ControlName, _Key: key, As: control.As, _ControlType: control._ControlType, _Packaged: control._Packaged };
+        if (control._Code) self._Code = control._Code;
         for (const name of ['Variant', 'OnSelect', ...Object.keys(control).filter(isBehavior)]) if (control[name] !== undefined) self[name] = control[name];
         const within: Scope | undefined = component ? { prefix: `${key}/`, binds: { [component.name]: self }, own: !component.globals, outer: component.globals ? scope : undefined } : undefined;
         const behaviors = new Set(component?.behaviors);
@@ -218,6 +219,8 @@ const ControlMapper: React.FC<ControlMapperProps> = ({
         if (!KNOWN_TYPES.has(type)) noteProblem(store, `${control._ControlType || type} is not drawn: a dashed box takes its place.`);
         if (type === 'icon' && !hasIcon(evaluatedControl.Icon)) noteProblem(store, `${evaluatedControl.Icon} has no picture here: a star takes its place.`);
     }, [type, control._ControlType, store, evaluatedControl.Icon]);
+
+    const onCodeProblem = React.useCallback((text: string) => noteProblem(store, text), [store]);
 
     const parentForChildren = React.useMemo(() => {
         if (type === 'form') return { ...own, ...startingValues(type, evaluatedControl), ...store.live[key] };
@@ -401,6 +404,20 @@ const ControlMapper: React.FC<ControlMapperProps> = ({
         case 'infobutton': Renderer = <InfoButtonRenderer props={extendedProps} />; break;
         case 'shimmer': Renderer = <ShimmerRenderer props={extendedProps} />; break;
         case 'attachments': Renderer = <FilesRenderer props={extendedProps} />; break;
+        case 'codecomponent': Renderer = <CodeComponentRenderer props={extendedProps} onProblem={onCodeProblem} />; break;
+        case 'grid': {
+            const read = (raw: any) => (typeof raw === 'string' ? evaluate(raw, undefined, own, undefined, scope) : raw);
+            const columns = (control._Children ?? []).filter((c: any) => /dataField$/i.test(c._ControlType ?? '')).map((c: any) => {
+                const name = toDisplay(read(c.FieldName));
+                return { name, title: toDisplay(read(c.HeaderText)) || toDisplay(read(c.FieldDisplayName)) || name, width: Number(read(c.ColumnWidth ?? c.MinimumWidth)) || 140, order: Number(read(c.Order)) || 0, cell: (row: any) => toDisplay(row?.[name]) };
+            }).sort((a: any, b: any) => a.order - b.order);
+            Renderer = <GridRenderer props={extendedProps} columns={columns} />;
+            break;
+        }
+        case 'chatbot': Renderer = <ChatbotRenderer props={extendedProps} />; break;
+        case 'objectdetector': Renderer = <ObjectDetectorRenderer props={extendedProps} />; break;
+        case 'model3d': Renderer = <ModelRenderer props={extendedProps} />; break;
+        case 'modelmr': Renderer = <MixedRealityRenderer props={extendedProps} />; break;
         case 'peoplepicker': Renderer = <PickRenderer props={extendedProps} people />; break;
         case 'tagpicker': Renderer = <PickRenderer props={extendedProps} />; break;
         case 'microphone': Renderer = <MicrophoneRenderer props={extendedProps} />; break;

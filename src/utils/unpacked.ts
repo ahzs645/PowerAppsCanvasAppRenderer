@@ -81,6 +81,9 @@ export async function repack(zip: Zip, dir: string): Promise<Zip> {
 
     const components = new Map<string, any>();
     for (const n of of(/^(Src|pkgs)\/Components\/[^/]+\.json$/)) { const c = await json<any>(n, {}); const name = c.ComponentManifest?.Name; if (name && !components.has(name)) components.set(name, c); }
+    // Code components: what they are, and their files, which were put aside.
+    const codes = await Promise.all(of(/^pkgs\/PcfControlTemplates\/[^/]+\.json$/).map(n => json<any>(n, {})));
+    const codeOf = (id: string) => { const bare = id.replace(/\([\da-f-]{36}\)$/i, ''); return codes.find(c => c.ControlConstructor && bare.endsWith(`${c.ControlNamespace}.${c.ControlConstructor}`)); };
     const build = (item: Item): any => {
         const head = split(item.head);
         if (!head) return null;
@@ -91,7 +94,7 @@ export async function repack(zip: Zip, dir: string): Promise<Zip> {
         if (/^(horizontal|vertical)AutoLayout/i.test(head.variant)) given.LayoutDirection = `LayoutDirection.${/^h/i.test(head.variant) ? 'Horizontal' : 'Vertical'}`;
         // Children are written from front to back in some versions and carry no place in others: ZIndex says it when there is one.
         const rules = Object.entries({ ...given, ...Object.fromEntries(item.rules) }).map(([Property, InvariantScript]) => ({ Property, InvariantScript }));
-        return { Name: head.name, VariantName: head.variant, Rules: rules, Children: item.children.map(build).filter(Boolean), Template: { Name: template } };
+        return { Name: head.name, VariantName: head.variant, Rules: rules, Children: item.children.map(build).filter(Boolean), Template: { Name: template, ...(told?.IsPcfControl ? { DynamicControlDefinitionJson: codeOf(id) } : {}) } };
     };
 
     const made = new Map<string, string>(), screens: string[] = manifest.ScreenOrder ?? [];
@@ -112,12 +115,13 @@ export async function repack(zip: Zip, dir: string): Promise<Zip> {
         keep(`Components/${i + 1}.json`, { TopParent: top });
     }
     const sources = (await Promise.all(of(/^DataSources\/[^/]+\.json$/).map(n => json<any>(n, [])))).flat();
-    for (const s of sources) if (s?.Type === 'ServiceInfo' && !s.WadlMetadata) { const wadl = await text(`pkgs/Wadl/${s.Name}.xml`); if (wadl) s.WadlMetadata = { WadlXml: wadl }; }
+    for (const s of sources) if (s?.Type === 'ServiceInfo' && !s.WadlMetadata) { const file = inside.find(n => n.startsWith('pkgs/Wadl/') && decode(n) === `pkgs/Wadl/${s.Name}.xml`), wadl = file ? await text(file) : null; if (wadl) s.WadlMetadata = { WadlXml: wadl }; }
     keep('References/DataSources.json', { DataSources: sources });
     keep('Properties.json', manifest.Properties ?? {});
     const pictures = of(/^Assets\/.+\.(?!json$)\w+$/i), files = new Map(pictures.map(n => [n, dir + n]));
+    for (const n of inside) { const own = /^Other\/(?:.*\/)?(Resources\/Controls\/.+)$/.exec(n); if (own) files.set(own[1], dir + n); }
     keep('References/Resources.json', { Resources: pictures.map(n => ({ Name: decode(n.split('/').pop()!.replace(/\.\w+$/, '')), Path: n, ResourceKind: 'LocalFile' })) });
-    return { names: [...made.keys(), ...files.keys()], text: async n => made.get(n) ?? null, bytes: async n => (files.has(n) ? zip.bytes(files.get(n)!) : null) };
+    return { names: [...made.keys(), ...files.keys()], text: async n => made.get(n) ?? (files.has(n) ? zip.text(files.get(n)!) : null), bytes: async n => (files.has(n) ? zip.bytes(files.get(n)!) : null) };
 }
 
 const decode = (name: string): string => { try { return decodeURIComponent(name); } catch { return name; } };

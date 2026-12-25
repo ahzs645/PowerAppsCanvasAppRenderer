@@ -51,10 +51,26 @@ const fromAttributes = (spec: any, name = 'Text', deep = 0): any => {
 };
 
 /**
+ * Without a description, an answer can still be told from what the app reads from it: in
+ * `Blog.GetPost(id).title` the answer has a title. `text` is formulas as they stand in the package.
+ */
+function fromUse(text: string, spelled: string): Map<string, any> {
+    const fields = new Map<string, Set<string>>();
+    for (const m of text.matchAll(new RegExp(`(?:'${spelled}'|(?<![\\w'.])${spelled})\\s*\\.\\s*(\\w+)\\s*\\(`, 'g'))) {
+        let at = m.index + m[0].length, deep = 1;
+        for (const end = Math.min(text.length, at + 4000); at < end && deep; at++) deep += text[at] === '(' ? 1 : text[at] === ')' ? -1 : 0;
+        const read = /^\s*\.\s*(\w+)/.exec(text.slice(at, at + 80))?.[1];
+        const all = fields.get(m[1]) ?? new Set<string>(); fields.set(m[1], all);
+        if (read && !/^Run$/.test(read)) all.add(read);
+    }
+    return new Map([...fields].filter(([, names]) => names.size).map(([op, names]) => [op, Object.fromEntries([...names].map(n => [n, single(n, 'string', 0)]))]));
+}
+
+/**
  * Answers for the operations that `formulas`, all the app's formulas as one text, call.
  * `known` says which operations the player has a better answer for.
  */
-export function madeUpAnswers(sources: any[], formulas: string, known: (connector: string, op: string) => boolean): Record<string, Record<string, any>> {
+export function madeUpAnswers(sources: any[], formulas: string, known: (connector: string, op: string) => boolean, own: Set<string> = new Set()): Record<string, Record<string, any>> {
     const out: Record<string, Record<string, any>> = {};
     for (const source of sources) {
         const name = String(source?.Name ?? '');
@@ -64,6 +80,15 @@ export function madeUpAnswers(sources: any[], formulas: string, known: (connecto
         if (!calls.size) continue;
         const answers = source.DataBoundServiceRawMetadata?.Output ? { predict: fromAttributes(source.DataBoundServiceRawMetadata.Output) } : fromWadl(String(source.WadlMetadata?.WadlXml ?? ''), new Set(calls.keys()));
         const found = Object.entries(answers).filter(([op]) => calls.has(op)).map(([op, answer]) => [calls.get(op)!, answer] as const);
+        const read = fromUse(formulas, spelled);
+        for (const shown of calls.values()) if (!found.some(([o]) => o === shown) && read.has(shown)) found.push([shown, read.get(shown)] as const);
+        if (found.length) out[name] = Object.fromEntries(found);
+    }
+    // A connector that was taken out of the package before it was shared is only known from the formulas.
+    const about = new Set([...sources.map(s => String(s?.Name ?? '')), ...own, 'App', 'Self', 'Parent', 'ThisItem', 'ThisRecord', 'Host', 'Text', 'Param', 'Connection', 'Location', 'Compass', 'Acceleration', 'Clock', 'Calendar', 'User']);
+    for (const name of new Set([...formulas.matchAll(/(?<![\w'.])([A-Za-z]\w+)\s*\.\s*\w+\s*\(/g)].map(m => m[1]))) {
+        if (about.has(name)) continue;
+        const found = [...fromUse(formulas, name)].filter(([op]) => !known(name, op));
         if (found.length) out[name] = Object.fromEntries(found);
     }
     return out;

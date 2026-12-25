@@ -253,9 +253,14 @@ export const RichTextRenderer: React.FC<P> = ({ props }) => {
 };
 
 export const MediaRenderer: React.FC<P & { video?: boolean }> = ({ props, video }) => {
-    const src = typeof props.Media === 'string' && /^(https?:|blob:|data:(audio|video)\/)/i.test(props.Media) ? props.Media : undefined;
+    const given = props.Media ?? props.StreamURL ?? props.StreamUrl;
+    const src = typeof given === 'string' && /^(https?:|blob:|data:(audio|video)\/)/i.test(given) ? given : undefined;
+    // YouTube and Stream give a page, not a film. YouTube has a player for other sites; Stream asks people to sign in there.
+    const tube = video && src ? /(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/)|youtu\.be\/)([\w-]{11})/i.exec(src)?.[1] : undefined, page = video && src && !tube && /microsoftstream\.com|\.sharepoint\.com|stream\.office\.com/i.test(src) ? src : undefined;
     const ref = React.useRef<HTMLMediaElement>(null);
     React.useEffect(() => { const m = ref.current; if (!m) return; if (props.Start === true) m.play().catch(() => { /* the browser wants a press first */ }); else m.pause(); }, [props.Start, src]);
     const shared = { src, controls: props.ShowControls !== false, loop: props.Loop === true, style: { width: '100%', height: '100%' } as React.CSSProperties, onEnded: () => act(props, props.OnEnd) };
+    if (tube) return <iframe src={`https://www.youtube-nocookie.com/embed/${tube}`} title={toDisplay(props.AccessibleLabel) || 'Video'} allow="fullscreen; encrypted-media; picture-in-picture" allowFullScreen style={{ width: '100%', height: '100%', border: 0 }} />;
+    if (page) return <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#1b1a19', color: '#fff', fontSize: 14 }}><a href={page} target="_blank" rel="noopener noreferrer" style={{ color: '#a9d3f2' }}>▶ Open the video in Microsoft Stream</a></div>;
     return video ? <video ref={ref as React.RefObject<HTMLVideoElement>} {...shared} /> : <audio ref={ref as React.RefObject<HTMLAudioElement>} {...shared} />;
 };

@@ -13,6 +13,8 @@ import { PICTURE, sample } from './samples';
 import { madeUpAnswers } from './answers';
 import { hasOwnAnswer } from './connections';
 import { isBehavior } from './behavior';
+import { KNOWN_TYPES } from './drawn';
+import { readCodeComponent, type CodeComponent } from './codeComponents';
 import type { ConnectionsConfig, DataSourceConfig } from './connections';
 import { readZip, ZipError, type Zip } from './zip';
 
@@ -29,22 +31,24 @@ export interface PackagedApp extends LoadedApp {
 interface Rule { Property: string; InvariantScript?: string; }
 interface Control {
     Name: string; VariantName?: string; Rules?: Rule[]; Children?: Control[]; DynamicProperties?: { PropertyName?: string; Rule?: Rule }[];
-    Template: { Name: string; Id?: string; IsComponentDefinition?: boolean; CustomProperties?: { Name: string; Category?: number | string; PropertyScopeKey?: { PropertyScopeRulesKey?: { ScopeVariableInfo?: { ScopeVariableName?: string; ParameterIndex?: number } }[] } }[]; ComponentDefinitionInfo?: { Name?: string; AllowAccessToGlobals?: boolean; Rules?: Rule[]; Children?: Control[] } };
+    Template: { Name: string; Id?: string; DynamicControlDefinitionJson?: unknown; IsComponentDefinition?: boolean; CustomProperties?: { Name: string; Category?: number | string; PropertyScopeKey?: { PropertyScopeRulesKey?: { ScopeVariableInfo?: { ScopeVariableName?: string; ParameterIndex?: number } }[] } }[]; ComponentDefinitionInfo?: { Name?: string; AllowAccessToGlobals?: boolean; Rules?: Rule[]; Children?: Control[] } };
 }
 
 /** Classic template names that differ from the control's name in the source format. */
-const TEMPLATES: Record<string, string> = { text: 'textinput', typeddatacard: 'typeddatacard', datacard: 'typeddatacard', htmlviewer: 'htmltext', rect: 'rectangle', fluidgrid: 'groupcontainer', header: 'header', attachments: 'attachments', addmedia: 'addmedia', inkcontrol: 'peninput', pdfviewer: 'pdfviewer', microphone: 'microphone', powerapps_corecontrols_infobuttoncanvas: 'infobutton', powerapps_corecontrols_toolbar: 'commandbar', powerapps_corecontrols_cardcanvas: 'card', export: 'button', import: 'button' };
+const TEMPLATES: Record<string, string> = { text: 'textinput', typeddatacard: 'typeddatacard', datacard: 'typeddatacard', htmlviewer: 'htmltext', rect: 'rectangle', fluidgrid: 'groupcontainer', header: 'header', attachments: 'attachments', addmedia: 'addmedia', powerappsonegrid: 'grid', chatbot: 'chatbot', objectdetector: 'objectdetector', viewin3d: 'model3d', viewinmr: 'modelmr', microsoftstreamplayback: 'video', inkcontrol: 'peninput', pdfviewer: 'pdfviewer', microphone: 'microphone', powerapps_corecontrols_infobuttoncanvas: 'infobutton', powerapps_corecontrols_toolbar: 'commandbar', powerapps_corecontrols_cardcanvas: 'card', export: 'button', import: 'button' };
 /** The Creator Kit's controls and the player's drawing of each. */
 const KIT: Record<string, string> = {
     autowidthlabel: 'autowidthlabel', elevation: 'elevation', icon: 'kiticon', pivot: 'pivot', nav: 'nav', commandbar: 'commandbar', contextmenu: 'contextmenu', subwaynav: 'subwaynav', breadcrumb: 'breadcrumb', taglist: 'taglist', peoplepicker: 'peoplepicker', picker: 'tagpicker',
     searchbox: 'searchbox', fluentdetailslist: 'detailslist', spinner: 'spinner', progressindicator: 'progress', persona: 'persona', facepile: 'facepile', donutchart: 'piechart', gaugechart: 'piechart', horizontalbarchart: 'barchart', stackedbarchart: 'barchart',
     shimmer: 'shimmer', card: 'card', resizabletextarea: 'textinput', calendar: 'datepicker', spinbutton: 'textinput', keyboardshortcuts: 'nothing', apicaller: 'nothing',
+    fontloader: 'nothing', // fetches a font from the web, which the player does not do: the computer's own font takes its place
 };
 /** Properties that newer controls call by another name. */
 const SAME: Record<string, Record<string, string>> = {
     button: { FillColor: 'Fill', TextColor: 'Color' }, textinput: { ColorText: 'Color', ColorBackground: 'Fill' }, progress: { PercentComplete: 'Value' }, label: { FontColor: 'Color' },
 };
-const typeOf = (template: string): string => {
+const typeOf = (id: string): string => {
+    const template = id.replace(/\([\da-f-]{36}\)$/i, ''); // some tools add the version's id
     const lower = template.toLowerCase();
     if (TEMPLATES[lower]) return TEMPLATES[lower];
     if (/(datafield|_datafield)$/i.test(template)) return 'nothing'; // which columns a control reads
@@ -70,12 +74,16 @@ const rulesOf = (rules: Rule[] | undefined): Record<string, string> => {
 };
 const order = (node: Control): number => { const z = node.Rules?.find(r => r.Property === 'ZIndex')?.InvariantScript; const n = Number(z); return z != null && !Number.isNaN(n) ? n : 0; };
 
-function convert(node: Control, components: Record<string, ComponentDefinition>): any {
+type Known = { components: Record<string, ComponentDefinition>; codes: Map<string, CodeComponent> };
+function convert(node: Control, known: Known): any {
     const template = node.Template.Name;
-    const component = components[template];
-    const type = component ? 'canvascomponent' : typeOf(template);
+    const component = known.components[template];
+    let type = component ? 'canvascomponent' : typeOf(template);
+    const code = component || KNOWN_TYPES.has(type) ? undefined : known.codes.get(template);
+    if (code) type = 'codecomponent';
     const result: any = { ...UNSAID[type], ...rulesOf(node.DynamicProperties?.map(d => d.Rule).filter((r): r is Rule => Boolean(r))), ...rulesOf(node.Rules), ControlName: node.Name, As: type, _ControlType: component?.name ?? template, _Packaged: true };
     if (component) result._Component = component;
+    if (code) result._Code = code;
     for (const [from, to] of Object.entries(SAME[type] ?? {})) if (result[from] !== undefined && result[to] === undefined) result[to] = result[from];
     if (/ButtonCanvas$/.test(template)) result.Appearance ??= '="Primary"';
     if (/^fluidGrid$/i.test(template)) result.LayoutOverflowY = '=LayoutOverflow.Scroll';
@@ -91,12 +99,24 @@ function convert(node: Control, components: Record<string, ComponentDefinition>)
         }
     }
     const children = (node.Children ?? []).filter(c => !HIDDEN.has(c.Template.Name.toLowerCase()));
-    if (children.length) result._Children = children.map((c, i) => ({ c, i })).sort((a, b) => order(a.c) - order(b.c) || a.i - b.i).map(({ c }) => convert(c, components));
+    if (children.length) result._Children = children.map((c, i) => ({ c, i })).sort((a, b) => order(a.c) - order(b.c) || a.i - b.i).map(({ c }) => convert(c, known));
     return result;
 }
 
+/** The code components that the app uses, by the name of their template. */
+function readCodes(tops: Control[], zip: Zip): Map<string, CodeComponent> {
+    const out = new Map<string, CodeComponent>(), seen = new Set<string>();
+    const look = (node: Control) => {
+        const { Name, DynamicControlDefinitionJson: about } = node.Template;
+        if (about && !seen.has(Name)) { seen.add(Name); const code = readCodeComponent(about, zip); if (code) out.set(Name, code); }
+        node.Children?.forEach(look);
+    };
+    tops.forEach(look);
+    return out;
+}
+
 /** Component definitions by the id their template has. A definition's own children may be components too. */
-function readComponents(definitions: Control[]): Record<string, ComponentDefinition> {
+function readComponents(definitions: Control[], codes: Known['codes']): Record<string, ComponentDefinition> {
     const out: Record<string, ComponentDefinition> = {};
     for (const d of definitions) {
         const own = d.Template.CustomProperties ?? [];
@@ -109,10 +129,11 @@ function readComponents(definitions: Control[]): Record<string, ComponentDefinit
             globals: Boolean(d.Template.ComponentDefinitionInfo?.AllowAccessToGlobals),
         };
     }
-    for (const d of definitions) out[d.Template.Name].children = (d.Children ?? []).filter(c => !HIDDEN.has(c.Template.Name.toLowerCase())).sort((a, b) => order(a) - order(b)).map(c => convert(c, out));
+    for (const d of definitions) out[d.Template.Name].children = (d.Children ?? []).filter(c => !HIDDEN.has(c.Template.Name.toLowerCase())).sort((a, b) => order(a) - order(b)).map(c => convert(c, { components: out, codes }));
     return out;
 }
 
+const namesIn = (node: Control): string[] => [node.Name, ...(node.Children ?? []).flatMap(namesIn)];
 const parse = <T,>(text: string | null, otherwise: T): T => { try { return text ? JSON.parse(text) as T : otherwise; } catch { return otherwise; } };
 const MAX_MADE_UP = 60;
 /** The table's columns with their descriptions, from whichever place this kind of source keeps them. */
@@ -192,8 +213,8 @@ export async function openPackage(buffer: ArrayBuffer | Zip, name: string, which
     const { zip, name: file } = apps[Math.min(which, apps.length - 1)];
     const tops = async (folder: RegExp) => (await Promise.all(zip.names.filter(n => folder.test(n)).map(async n => parse<{ TopParent?: Control }>(await zip.text(n), {}).TopParent))).filter((c): c is Control => Boolean(c?.Template));
 
-    const components = readComponents(await tops(/^Components\/[^/]+\.json$/i));
-    const controls = await tops(/^Controls\/[^/]+\.json$/i);
+    const definitions = await tops(/^Components\/[^/]+\.json$/i), controls = await tops(/^Controls\/[^/]+\.json$/i);
+    const codes = readCodes([...definitions, ...controls], zip), components = readComponents(definitions, codes);
     const app = rulesOf(controls.find(c => c.Template.Name === 'appinfo')?.Rules);
     const editor = parse<{ ScreensOrder?: string[] }>(await zip.text('Src/_EditorState.pa.yaml'), {}); // YAML in newer packages: then the order below is used
     const properties = parse<any>(await zip.text('Properties.json'), {});
@@ -207,14 +228,14 @@ export async function openPackage(buffer: ArrayBuffer | Zip, name: string, which
         // A component library: each component gets a screen of its own.
         for (const [id, c] of Object.entries(components)) drawn.push({ Name: c.name, Rules: [], Template: { Name: 'screen' }, Children: [{ Name: `${c.name}_1`, Rules: [], Template: { Name: id } }] });
     }
-    const screens = Object.fromEntries(drawn.map(s => [s.Name, convert(s, components)]));
+    const screens = Object.fromEntries(drawn.map(s => [s.Name, convert(s, { components, codes })]));
     const names = Object.keys(screens);
     const start = app.StartScreen?.replace(/^=/, '').trim().replace(/^'(.*)'$/, '$1');
     const sources = (parse<{ DataSources?: any[] }>(await zip.text('References/DataSources.json'), {}).DataSources ?? []);
     const formulas = (await Promise.all(zip.names.filter(n => /^(Controls|Components)\/[^/]+\.json$|^Src\/.*\.pa\.yaml$/i.test(n)).map(n => zip.text(n)))).join('\n');
     const words = new Set(formulas.match(/[\p{L}_][\p{L}\p{N}_]*/gu)), mentioned = (n: string) => (/^[\p{L}_][\p{L}\p{N}_]*$/u.test(n) ? words.has(n) : formulas.includes(`'${n}'`));
     const { connections, madeUp } = readSources(sources, mentioned);
-    const answers = madeUpAnswers(sources, formulas, hasOwnAnswer);
+    const answers = madeUpAnswers(sources, formulas, hasOwnAnswer, new Set([...controls, ...definitions].flatMap(namesIn)));
     if (Object.keys(answers).length) connections.connectorResponses = answers;
     const w = Number(properties.DocumentLayoutWidth), h = Number(properties.DocumentLayoutHeight);
     const media = await readMedia(zip);

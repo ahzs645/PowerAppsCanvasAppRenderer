@@ -47,3 +47,51 @@ Screens:
               ="Read"
             OnSelect: |-
               =Set(varRead, true)
+      - btnView:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =10
+            Y: |-
+              =60
+            Width: |-
+              =120
+            Height: |-
+              =30
+            Text: |-
+              ="Tag"
+            Fill: |-
+              =RGBA(1, 2, 3, 1)
+            Color: |-
+              =RGBA(250, 251, 252, 1)
+            PaddingLeft: |-
+              =40
+            OnSelect: |-
+              =Set(varPressed, true)
+            DisplayMode: |-
+              =DisplayMode.View
+      - btnOff:
+          Control: Classic/Button
+          Properties:
+            X: |-
+              =140
+            Y: |-
+              =60
+            Width: |-
+              =120
+            Height: |-
+              =30
+            Text: |-
+              ="Tag"
+            Fill: |-
+              =RGBA(1, 2, 3, 1)
+            Color: |-
+              =RGBA(250, 251, 252, 1)
+            PaddingLeft: |-
+              =40
+            OnSelect: |-
+              =Set(varPressed, true)
+            DisplayMode: |-
+              =DisplayMode.Disabled
+            DisabledFill: |-
+              =RGBA(9, 9, 9, 1)
