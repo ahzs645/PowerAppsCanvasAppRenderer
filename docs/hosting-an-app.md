@@ -31,6 +31,8 @@ Either one `.pa.yaml` file, or a manifest listing the app's files:
 https://projects.ahmadjalil.com/PowerAppsCanvasAppRenderer/?app=examples/connected-app/app.json
 ```
 
+`files` can also name the project's list definitions, flows and `project.json`. The toolbar's **Project** then shows them beside the app ([project-view.md](project-view.md)).
+
 ## Other link options
 
 | Option | Example | What it does |

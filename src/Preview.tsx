@@ -9,13 +9,17 @@ import { InspectContext } from './context/InspectContext';
 import ControlMapper from './components/ControlMapper';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { parsePowerYAML, extractOnStart, declaredNames, namesOfControls, loadAppFromFiles, type LoadedApp } from './utils/parser';
-import { parseConnectionsConfig, type ConnectionsConfig } from './utils/connections';
+import { parseConnectionsConfig, replaceRows, type ConnectionsConfig } from './utils/connections';
 import defaultYaml from './default.yaml?raw';
 import defaultConnections from './default-connections.json';
 import { fetchRemoteApp, readLinkOptions } from './utils/remoteApp';
 import { folderOf, unpackedApps } from './utils/unpacked';
-import type { Zip } from './utils/zip';
+import { readZip, type Zip } from './utils/zip';
 import { openPackage } from './utils/msapp';
+import { isProjectFile, MAX_PROJECT_FILE, readFolder, readProject } from './project/project';
+import { readText } from './project/save';
+import type { Edit } from './project/edit';
+import { ProjectPanel, type AppliedEdit } from './components/project/ProjectPanel';
 
 interface AppState extends LoadedApp { title: string; }
 
@@ -44,9 +48,20 @@ const PA_RE = /\.pa\.ya?ml$/i;
 /** A dropped or chosen folder that holds an app unpacked in the older format. */
 const unpackedIn = (files: { path: string; file: File }[]): Zip | null => { const folder = folderOf(files); return unpackedApps(folder.names).length ? folder : null; };
 const PACKAGE_RE = /\.(msapp|zip)$/i;
+const noMark = (text: string) => text.replace(/^\uFEFF/, '');
+
+/** The text files of a folder by their path in it, without the name of the folder itself. */
+async function projectFiles(all: { path: string; file: File }[]): Promise<Map<string, string>> {
+    const clean = all.map(f => ({ path: f.path.replace(/^\/+/, ''), file: f.file }));
+    const root = clean.length > 0 && clean.every(f => f.path.includes('/') && f.path.split('/')[0] === clean[0].path.split('/')[0]) ? clean[0].path.split('/')[0].length + 1 : 0;
+    const byPath = new Map(clean.map(f => [f.path.slice(root), f.file]));
+    return readFolder([...byPath.keys()], async path => { const file = byPath.get(path)!; return file.size > MAX_PROJECT_FILE ? null : readText(file); });
+}
+/** The app's own files among those of the project, as the loader takes them. */
+const appFiles = (files: Map<string, string>) => [...files].map(([path, text]) => ({ name: path.split('/').pop()!, text: noMark(text) })).filter(f => (PA_RE.test(f.name) || CONN_RE.test(f.name)) && !f.name.startsWith('_'));
 
 // Recursively collect *.pa.yaml + connections.json files from a drag-drop DataTransfer.
-async function filesFromDataTransfer(dt: DataTransfer): Promise<{ files: { name: string; text: string }[]; packed: File | null; unpacked: Zip | null }> {
+async function filesFromDataTransfer(dt: DataTransfer): Promise<{ files: Map<string, string>; packed: File | null; unpacked: Zip | null }> {
     const out: File[] = [], places = new Map<File, string>();
     const roots = Array.from(dt.items || [])
         .map(it => (it.webkitGetAsEntry ? it.webkitGetAsEntry() : null))
@@ -68,9 +83,9 @@ async function filesFromDataTransfer(dt: DataTransfer): Promise<{ files: { name:
     if (roots.length) { const nested = await Promise.all(roots.map(readEntry)); out.push(...nested.flat()); }
     else out.push(...Array.from(dt.files || []));
 
-    const wanted = out.filter(f => (PA_RE.test(f.name) || CONN_RE.test(f.name)) && !f.name.startsWith('_'));
-    const unpacked = unpackedIn(out.map(file => ({ path: places.get(file) ?? file.name, file })));
-    return { unpacked, files: await Promise.all(wanted.map(async f => ({ name: f.name, text: await f.text() }))), packed: wanted.length ? null : out.find(f => PACKAGE_RE.test(f.name)) ?? null };
+    const own = out.some(f => (PA_RE.test(f.name) || CONN_RE.test(f.name)) && !f.name.startsWith('_'));
+    const all = out.map(file => ({ path: places.get(file) ?? file.name, file })), unpacked = unpackedIn(all);
+    return { unpacked, files: unpacked ? new Map() : await projectFiles(all), packed: own ? null : out.find(f => PACKAGE_RE.test(f.name)) ?? null };
 }
 
 const Preview: React.FC = () => {
@@ -96,6 +111,17 @@ const Preview: React.FC = () => {
     // The package the app came from, when it holds several apps.
     const [bundle, setBundle] = React.useState<{ buffer: ArrayBuffer | Zip; name: string; apps: string[]; at: number } | null>(null);
     const [note, setNote] = React.useState<string | null>(null);
+
+    // The project the app belongs to: its files as they are now and as they were opened, and what was changed in between.
+    const [files, setFiles] = React.useState<Map<string, string>>(new Map());
+    const [opened, setOpened] = React.useState<Map<string, string>>(new Map());
+    const [edits, setEdits] = React.useState<AppliedEdit[]>([]);
+    const [showProject, setShowProject] = React.useState(false);
+    const [wide, setWide] = React.useState(false);
+    const [picking, setPicking] = React.useState(false);
+    const [picked, setPicked] = React.useState<{ screen: string; control: string } | null>(null);
+    const [live, setLive] = React.useState<Record<string, any[]>>({}); // the rows of the running app, taken again whenever a formula ran
+    const newProject = React.useCallback((next: Map<string, string>) => { setFiles(next); setOpened(next); setEdits([]); setPicking(false); }, []);
 
     // Fake connections / data sources (editable JSON; bundled default to start).
     const [connText, setConnText] = React.useState<string>(DEFAULT_CONN_TEXT);
@@ -129,6 +155,16 @@ const Preview: React.FC = () => {
     const firstScreen = React.useCallback((loaded: LoadedApp, connections: ConnectionsConfig | null, user: PlayerUser | null, params: Record<string, string>) =>
         (loaded.startFormula && startScreenOf(loaded.startFormula, loaded.names, connections, user, params, sizeRef.current)) || loaded.startScreen || loaded.names[0], []);
 
+    /** Reads again what the running app holds. After the formula that is running now. */
+    const look = React.useCallback(() => window.setTimeout(() => {
+        const store = storeRef.current;
+        if (!store) return;
+        setProblems([...store.problems]);
+        setRefused([...store.refused]);
+        setLive(Object.fromEntries(Object.entries(store.dataSources).map(([name, ds]) => [name, ds.rows])));
+    }, 0), []);
+    const putRows = React.useCallback((rows: Record<string, any[]>) => { replaceRows(storeRef.current, rows); look(); }, [look]);
+
     const notify = React.useCallback((text: string, type = 'NotificationType.Information', timeout = 10000) => {
         const id = ++bannerId.current;
         setBanners(all => [...all.slice(-3), { id, text, type: type.replace(/^NotificationType\./, '') }]);
@@ -160,8 +196,9 @@ const Preview: React.FC = () => {
         const pad = link.embed ? 0 : 48;
         const measure = () => { const el = stageRef.current; if (el) setAvail({ w: el.clientWidth - pad, h: el.clientHeight - pad }); };
         measure();
-        window.addEventListener('resize', measure);
-        return () => window.removeEventListener('resize', measure);
+        const watch = new ResizeObserver(measure); // the window, or the project panel beside the app
+        if (stageRef.current) watch.observe(stageRef.current);
+        return () => watch.disconnect();
     }, [link.embed, status]);
 
     const size: Size = follows ? { w: Math.max(120, Math.floor(avail.w)), h: Math.max(120, Math.floor(avail.h)) } : chosen;
@@ -201,6 +238,9 @@ const Preview: React.FC = () => {
         setSettings(next);
         setActiveScreen(screen && loaded.names.includes(screen) ? screen : firstScreen(loaded, connections, next.user, next.params));
         setBundle({ buffer, name, apps: others, at: which });
+        // A solution holds its flows beside the app.
+        const zip = buffer instanceof ArrayBuffer ? readZip(buffer) : buffer, flows = zip.names.filter(n => /(^|\/)Workflows\/[^/]+\.json$/i.test(n)).slice(0, 300);
+        newProject(new Map((await Promise.all(flows.map(async n => [n, (await zip.text(n)) ?? ''] as const))).filter(([, text]) => text)));
         const told = [
             madeUp.length ? `the data of ${madeUp.length === 1 ? madeUp[0] : `${madeUp.length} tables`}` : '',
             answered.length ? `what ${answered.length === 1 ? answered[0] : `${answered.length} connectors, flows or AI models`} would answer` : '',
@@ -211,7 +251,7 @@ const Preview: React.FC = () => {
         setBanners([]);
         trail.current = [];
         setAppKey(k => k + 1);
-    }, [firstScreen, link.size, settings]);
+    }, [firstScreen, link.size, newProject, settings]);
     const tryPackage = React.useCallback(async (read: () => Promise<ArrayBuffer | Zip>, name: string, which = 0) => {
         try { await loadPackage(await read(), name, which); setRemote(null); setStatus('ready'); }
         catch (err) { setLoadError(`Could not open ${name}: ${err instanceof Error ? err.message : String(err)}`); }
@@ -230,7 +270,12 @@ const Preview: React.FC = () => {
             const origin = new URL(found.url).origin;
             setRemote({ url: found.url, origin, foreign: found.foreign });
             if (found.packed) await loadRef.current.loadPackage(found.packed, found.title, 0, link.screen);
-            else loadRef.current.loadFiles(found.files, found.title, link.screen ?? found.startScreen);
+            else {
+                const all = new Map(found.files.map(f => [f.name, f.text]));
+                if (found.connectionsText != null) all.set('connections.json', found.connectionsText);
+                newProject(new Map([...all].filter(([path]) => PA_RE.test(path) || isProjectFile(path))));
+                loadRef.current.loadFiles(found.files, found.title, link.screen ?? found.startScreen);
+            }
             document.title = `${found.title} · Canvas App Renderer`;
             setStatus('ready');
         }).catch((err: unknown) => {
@@ -239,7 +284,7 @@ const Preview: React.FC = () => {
             setStatus('failed');
         });
         return () => { cancelled = true; };
-    }, [link]);
+    }, [link, newProject]);
 
     // Keep the open screen in the address, so a link can point at it.
     React.useEffect(() => {
@@ -250,30 +295,65 @@ const Preview: React.FC = () => {
         window.history.replaceState(null, '', url.href);
     }, [remote, status, activeScreen]);
 
+    // Changed files that are not saved are only here.
+    const unsaved = edits.length > 0;
+    const mayLeave = React.useCallback(() => !unsaved || window.confirm('The changes to the project are not saved. Open another app without them?'), [unsaved]);
+    React.useEffect(() => {
+        if (!unsaved) return;
+        const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+        window.addEventListener('beforeunload', ask);
+        return () => window.removeEventListener('beforeunload', ask);
+    }, [unsaved]);
+
     const onDrop = React.useCallback(async (e: React.DragEvent) => {
         e.preventDefault();
         setDragOver(false);
+        if (!mayLeave()) return;
         try {
             const { files, packed, unpacked } = await filesFromDataTransfer(e.dataTransfer);
             if (unpacked) { await tryPackage(async () => unpacked, 'dropped folder'); return; }
             if (packed) { await tryPackage(() => packed.arrayBuffer(), packed.name); return; }
             setRemote(null);
-            loadFiles(files, 'dropped folder');
+            newProject(files);
+            loadFiles(appFiles(files), 'dropped folder');
         } catch (err: any) { setLoadError(String(err?.message || err)); }
-    }, [loadFiles, tryPackage]);
+    }, [loadFiles, mayLeave, newProject, tryPackage]);
 
     const onPick = React.useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
         const list = Array.from(e.target.files || []);
-        const wanted = list.filter(f => (PA_RE.test(f.name) || CONN_RE.test(f.name)) && !f.name.startsWith('_'));
-        const files = await Promise.all(wanted.map(async f => ({ name: f.name, text: await f.text() })));
         const root = (list[0] as any)?.webkitRelativePath?.split('/')[0];
-        const unpacked = unpackedIn(list.map(file => ({ path: file.webkitRelativePath || file.name, file })));
+        const all = list.map(file => ({ path: file.webkitRelativePath || file.name, file })), unpacked = unpackedIn(all);
         if (unpacked) { e.target.value = ''; await tryPackage(async () => unpacked, root || 'selected folder'); return; }
+        const files = await projectFiles(all);
+        e.target.value = '';
         setRemote(null);
         setStatus('ready');
-        loadFiles(files, root || 'selected folder');
-        e.target.value = '';
-    }, [loadFiles, tryPackage]);
+        newProject(files);
+        loadFiles(appFiles(files), root || 'selected folder');
+    }, [loadFiles, newProject, tryPackage]);
+
+    // ---- the project panel
+    const project = React.useMemo(() => (showProject ? readProject(files, app, connConfig, bundle !== null) : null), [showProject, files, app, connConfig, bundle]);
+    /** Puts other texts in place of project files and starts the app from them, on the sample rows. */
+    const swapFiles = (next: Map<string, string>) => {
+        setFiles(next);
+        const own = appFiles(next), connections = own.find(f => CONN_RE.test(f.name));
+        if (connections) setConnText(connections.text);
+        const loaded = loadAppFromFiles(own.filter(f => PA_RE.test(f.name)));
+        setApp(old => ({ ...old, ...loaded }));
+        setActiveScreen(firstScreen(loaded, connections ? parseConnectionsConfig(connections.text) : connConfig, settings.user, settings.params));
+        trail.current = [];
+        setKept(null);
+        setBanners([]);
+        setSelectedControlName(null);
+        setAppKey(k => k + 1);
+    };
+    const runAgain = React.useCallback(() => restart(settings, true), [restart, settings]);
+    const showControl = React.useCallback((screen: string, control: string) => {
+        if (app.screens?.[screen] && screen !== activeScreen) { trail.current.push(activeScreen); setActiveScreen(screen); }
+        setInspect(true);
+        setSelectedControlName(control);
+    }, [app.screens, activeScreen]);
 
     const declared = React.useMemo(() => declaredNames(app), [app]);
     const controlNames = React.useMemo(() => namesOfControls(app.screens), [app.screens]);
@@ -282,7 +362,7 @@ const Preview: React.FC = () => {
     return (
         <FluentProvider theme={webLightTheme} style={{ height: '100vh', background: '#1f2430' }}>
             <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', fontFamily: 'Segoe UI, system-ui, sans-serif' }}>
-                {!link.embed && <header style={{ height: 48, flex: '0 0 auto', background: '#11141c', color: '#e8eaed', display: 'flex', alignItems: 'center', gap: 14, padding: '0 16px', overflowX: 'auto', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+                {!link.embed && <header style={{ height: 48, flex: '0 0 auto', background: '#11141c', color: '#e8eaed', display: 'flex', alignItems: 'center', gap: 10, padding: '0 12px', overflowX: 'auto', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
                     <strong style={{ fontSize: 14, whiteSpace: 'nowrap' }}>Canvas App Renderer</strong>
                     <span style={{ fontSize: 12, color: '#9aa0ab' }}><span data-app-title>{app.title}</span>{remote && <span title={remote.url}> · from {remote.foreign ? remote.origin : 'this site'}</span>}</span>
                     {app.names.length > 1 && (
@@ -300,7 +380,7 @@ const Preview: React.FC = () => {
                             {bundle.apps.map((n, i) => <option key={i} value={i}>{n}</option>)}
                         </select>
                     )}
-                    <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 7 }}>
                         {/* Canvas size preset */}
                         <select
                             value={follows ? 'window' : presetMatch ? presetMatch.label : 'custom'}
@@ -332,6 +412,12 @@ const Preview: React.FC = () => {
                             {ZOOM_OPTIONS.map(z => <option key={z.label} value={String(z.value)}>{z.label}{z.value === 'fit' ? ` (${Math.round(scale * 100)}%)` : ''}</option>)}
                         </select>
                         <button
+                            onClick={() => { setShowProject(s => !s); setPicking(false); }}
+                            aria-pressed={showProject}
+                            title="The app's lists and flows, and what uses what"
+                            style={{ background: showProject ? '#0f766e' : '#1c2030', color: '#cbd0d8', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 6, padding: '6px 10px', fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                        >Project{edits.length ? ` (${edits.length} unsaved)` : ''}</button>
+                        <button
                             onClick={() => setPanel(p => (p === 'run' ? null : 'run'))}
                             title="Who runs the app, the link that opened it, and which saves are refused"
                             style={{ background: panel === 'run' ? '#0f766e' : '#1c2030', color: '#cbd0d8', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 6, padding: '6px 10px', fontSize: 12, cursor: 'pointer', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
@@ -347,11 +433,12 @@ const Preview: React.FC = () => {
                             style={{ background: showConn ? '#0f766e' : '#1c2030', color: '#cbd0d8', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 6, padding: '6px 10px', fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}
                         >🔌 {connStats.ds} source{connStats.ds === 1 ? '' : 's'}</button>
                         <button
-                            onClick={() => fileInputRef.current?.click()}
+                            onClick={() => { if (mayLeave()) fileInputRef.current?.click(); }}
                             style={{ background: '#2563eb', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}
                         >Open app folder…</button>
                         <button
                             onClick={() => {
+                                if (!mayLeave()) return;
                                 const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.msapp,.zip' });
                                 input.onchange = () => { const f = input.files?.[0]; if (f) void tryPackage(() => f.arrayBuffer(), f.name); };
                                 input.click();
@@ -382,9 +469,10 @@ const Preview: React.FC = () => {
                     <div style={{ background: '#7f1d1d', color: '#fecaca', fontSize: 12, padding: '6px 16px' }}>{loadError}</div>
                 )}
 
+                <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
                 <div
                     ref={stageRef}
-                    style={{ flex: 1, overflow: 'auto', display: 'flex', justifyContent: 'center', alignItems: link.embed ? 'center' : 'flex-start', padding: link.embed ? 0 : 24, position: 'relative' }}
+                    style={{ flex: 1, minWidth: 0, overflow: 'auto', display: 'flex', justifyContent: 'center', alignItems: link.embed ? 'center' : 'flex-start', padding: link.embed ? 0 : 24, position: 'relative' }}
                     onDragOver={e => { e.preventDefault(); setDragOver(true); }}
                     onDragLeave={e => { if (e.currentTarget === e.target) setDragOver(false); }}
                     onDrop={onDrop}
@@ -395,7 +483,7 @@ const Preview: React.FC = () => {
                     {status === 'failed' && (
                         <div role="alert" style={{ color: '#fecaca', fontSize: 14, marginTop: 80, maxWidth: 640, lineHeight: 1.5 }}>{loadError}</div>
                     )}
-                    {status === 'ready' && <InspectContext.Provider value={inspect}>
+                    {status === 'ready' && <InspectContext.Provider value={inspect || picking}>
                         {/* Outer reserves the scaled footprint; inner renders at true size and is transform-scaled. */}
                         <div style={{ width: size.w * scale, height: size.h * scale, flex: '0 0 auto' }}>
                             <TextScaleContext.Provider value={settings.points ? POINTS : 1}><div data-app-stage style={{
@@ -416,15 +504,15 @@ const Preview: React.FC = () => {
                                     onCopy={text => { navigator.clipboard?.writeText(text).catch(() => notify('The browser did not allow the copy.', 'Error')); }}
                                     onStart={app.onStart} connections={running} currentUser={settings.user} params={settings.params} declared={declared}
                                     formulas={app.formulas} media={app.media} controlNames={controlNames} screens={app.names} activeScreen={activeScreen} size={size} title={app.title} wrapRecords={app.wrapRecords}
-                                    onStore={store => { storeRef.current = store; }}
-                                    onActivity={() => window.setTimeout(() => { if (storeRef.current) { setProblems([...storeRef.current.problems]); setRefused([...storeRef.current.refused]); } }, 0)}
+                                    onStore={store => { storeRef.current = store; look(); }}
+                                    onActivity={look}
                                 >
                                     <ErrorBoundary resetKey={`${appKey}:${activeScreen}`}>
                                         {active && (
                                             <ControlMapper
                                                 control={active}
                                                 selectedControlName={selectedControlName}
-                                                onSelectControl={setSelectedControlName}
+                                                onSelectControl={name => { setSelectedControlName(name); if (picking && name) { setPicked({ screen: activeScreen, control: name }); setPicking(false); setInspect(false); } }}
                                             />
                                         )}
                                     </ErrorBoundary>
@@ -466,10 +554,26 @@ const Preview: React.FC = () => {
                             valid={connConfig != null}
                             stats={connStats}
                             onClose={() => setShowConn(false)}
-                            onApply={t => { setConnText(t); setKept(null); setAppKey(k => k + 1); }}
+                            onApply={t => { setConnText(t); setFiles(all => { const path = [...all.keys()].find(p => CONN_RE.test(p)); return path ? new Map(all).set(path, t) : all; }); setKept(null); setAppKey(k => k + 1); }}
                             onReset={() => { setConnText(DEFAULT_CONN_TEXT); setKept(null); setAppKey(k => k + 1); }}
                         />
                     )}
+                </div>
+                {project && !link.embed && (
+                    <div data-project-panel style={{ flex: wide ? '0 0 62%' : '0 0 min(480px, 100%)', minWidth: 0, display: 'flex' }}>
+                        <ProjectPanel host={{
+                            project, title: app.title, edits, opened,
+                            editable: bundle === null && project.lists.some(l => l.file),
+                            rows: name => live[name] ?? connConfig?.dataSources?.[name]?.rows ?? [],
+                            putRows,
+                            runAgain,
+                            showControl,
+                            apply: (edit: Edit, names: string[]) => { setEdits(all => [...all, { edit, names, before: files }]); swapFiles(new Map([...files, ...edit.files])); },
+                            undo: () => { const last = edits[edits.length - 1]; if (last) { setEdits(all => all.slice(0, -1)); swapFiles(last.before); } },
+                            saved: () => { setOpened(files); setEdits([]); },
+                        }} picking={picking} setPicking={setPicking} picked={picked} wide={wide} setWide={setWide} onClose={() => { setShowProject(false); setPicking(false); }} />
+                    </div>
+                )}
                 </div>
             </div>
         </FluentProvider>

@@ -1,0 +1,10 @@
+{
+  "list": { "title": "Decisions", "url": "Lists/Decisions", "template": "GenericList", "description": "One row for each decision." },
+  "key": ["ID"],
+  "columns": [
+    { "internalName": "Title", "displayName": "Title", "type": "Text", "builtIn": true, "required": true, "indexed": false, "powerFxType": "Text", "writtenBy": "app", "notes": "" },
+    { "internalName": "RequestId", "displayName": "RequestId", "type": "Text", "required": true, "indexed": true, "powerFxType": "Text", "writtenBy": "app", "notes": "" },
+    { "internalName": "Decision", "displayName": "Decision", "type": "Text", "required": true, "indexed": false, "powerFxType": "Text", "writtenBy": "app", "notes": "" },
+    { "internalName": "DecidedBy", "displayName": "DecidedBy", "type": "Text", "required": false, "indexed": false, "powerFxType": "Text", "writtenBy": "app", "notes": "" }
+  ]
+}

@@ -7,6 +7,10 @@ Renders Power Apps canvas apps from their source (`*.pa.yaml`) in the browser, w
 - Fake data and connectors: [aidocs/local-first-renderer.md](aidocs/local-first-renderer.md).
 - Open an app from a link, or host a preview of one on a static site such as GitHub Pages: [docs/hosting-an-app.md](docs/hosting-an-app.md).
 
+## The app with its lists and flows
+
+**Project** in the toolbar opens the SharePoint lists and Power Automate flows that are kept beside the app: what each holds, what uses what, and what does not fit. A flow can be run on the app's rows, and a column can be added or renamed in every file at once. [docs/project-view.md](docs/project-view.md) says which files it reads and what it cannot do.
+
 ## Trying an app the way people will use it
 
 - **Run as …** in the toolbar: who is signed in, the link parameters that `Param()` reads, which data sources refuse saves, and whether text is drawn as large as Power Apps draws it. **Run again, keep the data** starts the app again for the next person on the same lists.
@@ -14,6 +18,7 @@ Renders Power Apps canvas apps from their source (`*.pa.yaml`) in the browser, w
 - A refused save or an error that no formula handles shows a banner at the top, as Power Apps does.
 - An app's own code components run, in a sealed frame: no network, no storage, no access to the page or the app's data beyond the values it is given. [public/code-components](public/code-components/README.md) has the libraries they expect. A service the player does not have (a chatbot, object detection, mixed reality) is drawn as a stand-in that says so.
 - `npm run check:player` starts the renderer, opens [examples/player-check](examples/player-check) and tests all of this in a browser. It needs Playwright with Chromium.
+- `npm run check:project` does the same for the project view, with [examples/project-check](examples/project-check).
 - `npm run check:package` does the same for packaged apps, with a small one it makes itself.
 - `npm run try:apps -- <folder>` opens every package in a folder, visits every screen and lists what each app needs that the player lacks; `--press` also presses what can be pressed. [docs/open-source-apps.md](docs/open-source-apps.md) has the result for 344 public apps.
 

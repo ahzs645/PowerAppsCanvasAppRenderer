@@ -1,0 +1,11 @@
+{
+  "list": { "title": "Messages", "url": "Lists/Messages", "template": "GenericList", "description": "Mail that waits to be sent." },
+  "key": ["ID"],
+  "columns": [
+    { "internalName": "Title", "displayName": "Title", "type": "Text", "builtIn": true, "required": true, "indexed": false, "powerFxType": "Text", "writtenBy": "app", "notes": "Subject." },
+    { "internalName": "SendTo", "displayName": "SendTo", "type": "Note", "required": true, "indexed": false, "powerFxType": "Text", "writtenBy": "app", "notes": "Addresses with a ; between them." },
+    { "internalName": "Body", "displayName": "Body", "type": "Note", "required": false, "indexed": false, "powerFxType": "Text", "writtenBy": "app", "notes": "" },
+    { "internalName": "Status", "displayName": "Status", "type": "Text", "required": false, "indexed": false, "powerFxType": "Text", "writtenBy": "app", "notes": "Pending or Sent." },
+    { "internalName": "SentAt", "displayName": "SentAt", "type": "DateTime", "required": false, "indexed": false, "powerFxType": "DateTime", "writtenBy": "flow", "notes": "" }
+  ]
+}

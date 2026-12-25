@@ -199,6 +199,11 @@ export function applyConnectionsConfig(store: Store, config: ConnectionsConfig |
   }
 }
 
+/** Puts other rows in place of those a running app has, as a flow leaves them. */
+export function replaceRows(store: Store | null, rows: Record<string, any[]>): void {
+  for (const [name, own] of Object.entries(rows)) { const ds = store?.dataSources[name]; if (ds) ds.rows = coerceRows(clone(own), ds.schema); }
+}
+
 /** Whether the player answers this operation itself, without an entry in connectorResponses. */
 export const hasOwnAnswer = (connector: string, op: string): boolean => {
   const key = connector.toLowerCase(), called = op.toLowerCase();

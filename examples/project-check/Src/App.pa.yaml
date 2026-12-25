@@ -1,0 +1,6 @@
+App:
+  Properties:
+    OnStart: |-
+      =ClearCollect(colRequests, Requests);
+      ClearCollect(colDecided, ForAll(Decisions As D, {RequestId: D.RequestId, By: D.DecidedBy, What: D.Decision}));
+      Set(varPicked, Blank())

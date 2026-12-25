@@ -1,0 +1,12 @@
+{
+  "list": { "title": "Requests", "url": "Lists/Requests", "template": "GenericList", "description": "What people ask for." },
+  "key": ["RequestId"],
+  "columns": [
+    { "internalName": "Title", "displayName": "Title", "type": "Text", "builtIn": true, "required": true, "indexed": false, "powerFxType": "Text", "writtenBy": "app", "notes": "What is asked for." },
+    { "internalName": "RequestId", "displayName": "RequestId", "type": "Text", "required": true, "indexed": true, "powerFxType": "Text", "writtenBy": "app", "notes": "" },
+    { "internalName": "Status", "displayName": "Status", "type": "Text", "required": false, "indexed": false, "powerFxType": "Text", "writtenBy": "app", "notes": "new, approved or refused." },
+    { "internalName": "Amount", "displayName": "Amount", "type": "Number", "required": false, "indexed": false, "powerFxType": "Number", "writtenBy": "app", "notes": "" },
+    { "internalName": "AskedBy", "displayName": "AskedBy", "type": "Text", "required": false, "indexed": false, "powerFxType": "Text", "writtenBy": "app", "notes": "Email address." },
+    { "internalName": "DecidedOn", "displayName": "DecidedOn", "type": "DateTime", "required": false, "indexed": false, "powerFxType": "DateTime", "writtenBy": "app", "notes": "" }
+  ]
+}

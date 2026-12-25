@@ -1,0 +1,109 @@
+Screens:
+  RequestsScreen:
+    Children:
+      - lblCount:
+          Control: Label
+          Properties:
+            X: =10
+            Y: =10
+            Width: =300
+            Height: =30
+            Text: =CountRows(Filter(colRequests, Status = "new")) & " new"
+      - lblPicked:
+          Control: Label
+          Properties:
+            X: =320
+            Y: =10
+            Width: =460
+            Height: =30
+            Text: =If(IsBlank(varPicked), "Pick one", varPicked.Title & ", " & varPicked.Status & ", asked by " & varPicked.AskedBy)
+      - galRequests:
+          Control: Gallery
+          Variant: Vertical
+          Properties:
+            X: =10
+            Y: =50
+            Width: =780
+            Height: =300
+            Items: |-
+              =SortByColumns(
+                  Search(colRequests, "", "Title", "AskedBy"),
+                  "Status", SortOrder.Descending, "RequestId", SortOrder.Ascending)
+            TemplateSize: =60
+          Children:
+            - lblTitle:
+                Control: Label
+                Properties:
+                  X: =10
+                  Y: =5
+                  Width: =300
+                  Height: =30
+                  Text: =ThisItem.Title
+            - lblState:
+                Control: Label
+                Properties:
+                  X: =320
+                  Y: =5
+                  Width: =200
+                  Height: =30
+                  Text: |-
+                    =With({by: LookUp(colDecided, RequestId = ThisItem.RequestId).By},
+                        ThisItem.Status & If(IsBlank(by), "", " by " & by))
+            - btnPick:
+                Control: Button
+                Properties:
+                  X: =560
+                  Y: =5
+                  Width: =120
+                  Height: =36
+                  Text: ="Pick"
+                  OnSelect: =Set(varPicked, ThisItem)
+      - btnApprove:
+          Control: Button
+          Properties:
+            X: =10
+            Y: =370
+            Width: =160
+            Height: =40
+            Text: ="Approve"
+            DisplayMode: =If(IsBlank(varPicked), DisplayMode.Disabled, DisplayMode.Edit)
+            OnSelect: |-
+              =Set(varDecision, "approved");
+              Select(btnSave)
+      - btnSave:
+          Control: Button
+          Properties:
+            X: =180
+            Y: =370
+            Width: =160
+            Height: =40
+            Text: ="Save"
+            Visible: =false
+            OnSelect: |-
+              =// Saves the decision and asks for a message.
+              Patch(Requests, LookUp(Requests, RequestId = varPicked.RequestId), {Status: varDecision});
+              Patch(Decisions, Defaults(Decisions), {Title: varPicked.Title, RequestId: varPicked.RequestId, Decision: varDecision, DecidedBy: User().Email});
+              Collect(Messages, {
+                  Title: varPicked.Title & " was " & varDecision,
+                  SendTo: varPicked.AskedBy,
+                  Body: $"Your request {varPicked.RequestId} was {varDecision}.",
+                  Status: "Pending"
+              });
+              ClearCollect(colRequests, Requests);
+              Set(varPicked, LookUp(colRequests, RequestId = varPicked.RequestId))
+      - lblWaiting:
+          Control: Label
+          Properties:
+            X: =360
+            Y: =370
+            Width: =400
+            Height: =30
+            Text: =CountRows(Filter(Messages, Status = "Pending")) & " waiting, " & CountIf(Messages, !IsBlank(SentAt)) & " sent"
+      - lblSum:
+          Control: Label
+          Properties:
+            X: =10
+            Y: =430
+            Width: =400
+            Height: =30
+            Text: ="All together " & Sum(Requests, Amount)

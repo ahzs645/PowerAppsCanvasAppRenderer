@@ -1,0 +1,11 @@
+{
+  "format": "canvas-project-v1",
+  "title": "Requests",
+  "generated": [
+    {
+      "files": "connections.json",
+      "source": "lists/*.columns.json",
+      "command": "node make-sample-data.mjs"
+    }
+  ]
+}

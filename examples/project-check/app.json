@@ -1,0 +1,21 @@
+{
+  "format": "canvas-app-manifest-v1",
+  "title": "Project check",
+  "size": {
+    "w": 800,
+    "h": 600
+  },
+  "files": [
+    "Src/App.pa.yaml",
+    "Src/RequestsScreen.pa.yaml",
+    "project.json",
+    "lists/LISTS.md",
+    "lists/Requests.csv",
+    "lists/Requests.columns.json",
+    "lists/Decisions.columns.json",
+    "lists/Messages.columns.json",
+    "flows/note-the-day.json",
+    "flows/send-messages.json"
+  ],
+  "connections": "connections.json"
+}

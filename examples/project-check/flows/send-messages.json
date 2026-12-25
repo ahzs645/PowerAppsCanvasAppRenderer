@@ -1,0 +1,80 @@
+{
+  "definition": {
+    "triggers": {
+      "Every_hour": {
+        "type": "Recurrence",
+        "recurrence": {
+          "frequency": "Hour",
+          "interval": 1
+        }
+      }
+    },
+    "actions": {
+      "Get_waiting": {
+        "type": "OpenApiConnection",
+        "inputs": {
+          "host": {
+            "connectionName": "shared_sharepointonline",
+            "operationId": "GetItems",
+            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+          },
+          "parameters": {
+            "dataset": "https://example.sharepoint.com/sites/requests",
+            "table": "Messages",
+            "$filter": "Status eq 'Pending' and SendTo ne ''",
+            "$orderby": "ID asc"
+          }
+        }
+      },
+      "For_each_message": {
+        "type": "Foreach",
+        "foreach": "@outputs('Get_waiting')?['body/value']",
+        "runAfter": {
+          "Get_waiting": [
+            "Succeeded"
+          ]
+        },
+        "actions": {
+          "Send_it": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionName": "shared_office365",
+                "operationId": "SendEmailV2",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+              },
+              "parameters": {
+                "emailMessage/To": "@items('For_each_message')?['SendTo']",
+                "emailMessage/Subject": "@items('For_each_message')?['Title']",
+                "emailMessage/Body": "<p>@{items('For_each_message')?['Body']}</p>"
+              }
+            }
+          },
+          "Mark_as_sent": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "connectionName": "shared_sharepointonline",
+                "operationId": "PatchItem",
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline"
+              },
+              "parameters": {
+                "dataset": "https://example.sharepoint.com/sites/requests",
+                "table": "Messages",
+                "id": "@items('For_each_message')?['ID']",
+                "item/Title": "@items('For_each_message')?['Title']",
+                "item/Status": "Sent",
+                "item/SentAt": "@utcNow()"
+              }
+            },
+            "runAfter": {
+              "Send_it": [
+                "Succeeded"
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

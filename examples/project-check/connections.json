@@ -1,0 +1,88 @@
+{
+ "dataSources": {
+  "Requests": {
+   "connector": "shared_sharepointonline",
+   "datasetName": "https://example.sharepoint.com/sites/requests",
+   "tableName": "Requests",
+   "primaryKey": "ID",
+   "idKind": "int",
+   "schema": {
+    "ID": "Number",
+    "Title": "Text",
+    "RequestId": "Text",
+    "Status": "Text",
+    "Amount": "Number",
+    "AskedBy": "Text",
+    "DecidedOn": "DateTime"
+   },
+   "rows": [
+    {
+     "ID": 1,
+     "Title": "A new chair",
+     "RequestId": "R-1",
+     "Status": "new",
+     "Amount": 120,
+     "AskedBy": "kim@example.com",
+     "DecidedOn": null
+    },
+    {
+     "ID": 2,
+     "Title": "Two screens",
+     "RequestId": "R-2",
+     "Status": "new",
+     "Amount": 640,
+     "AskedBy": "sam@example.com",
+     "DecidedOn": null
+    },
+    {
+     "ID": 3,
+     "Title": "A lamp",
+     "RequestId": "R-3",
+     "Status": "approved",
+     "Amount": 30,
+     "AskedBy": "kim@example.com",
+     "DecidedOn": "2026-11-02T09:00:00Z"
+    }
+   ]
+  },
+  "Decisions": {
+   "connector": "shared_sharepointonline",
+   "datasetName": "https://example.sharepoint.com/sites/requests",
+   "tableName": "Decisions",
+   "primaryKey": "ID",
+   "idKind": "int",
+   "schema": {
+    "ID": "Number",
+    "Title": "Text",
+    "RequestId": "Text",
+    "Decision": "Text",
+    "DecidedBy": "Text"
+   },
+   "rows": [
+    {
+     "ID": 1,
+     "Title": "A lamp",
+     "RequestId": "R-3",
+     "Decision": "approved",
+     "DecidedBy": "lee@example.com"
+    }
+   ]
+  },
+  "Messages": {
+   "connector": "shared_sharepointonline",
+   "datasetName": "https://example.sharepoint.com/sites/requests",
+   "tableName": "Messages",
+   "primaryKey": "ID",
+   "idKind": "int",
+   "schema": {
+    "ID": "Number",
+    "Title": "Text",
+    "SendTo": "Text",
+    "Body": "Text",
+    "Status": "Text",
+    "SentAt": "DateTime"
+   },
+   "rows": []
+  }
+ }
+}

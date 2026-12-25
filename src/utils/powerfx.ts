@@ -21,7 +21,8 @@ import { dateText, numberText, isoWeek, MONTH_NAMES, WEEKDAY_NAMES } from './fxT
 // ----------------------------------------------------------------------------
 
 type TokType = 'num' | 'str' | 'istr' | 'id' | 'qid' | 'op' | 'eof';
-interface Tok { type: TokType; value: string; }
+/** s and e: where it stands in the formula, quotes included. */
+interface Tok { type: TokType; value: string; s: number; e: number; }
 
 const OPS3 = ['<=>']; // none, placeholder
 const OPS2 = ['&&', '||', '<=', '>=', '<>'];
@@ -32,10 +33,12 @@ const isIdPart = (c: string) => /[A-Za-z0-9_]/.test(c) || c.charCodeAt(0) > 127;
 
 function tokenize(src: string): Tok[] {
   const toks: Tok[] = [];
-  let i = 0;
+  let i = 0, from = 0;
+  const push = (type: TokType, value: string) => { toks.push({ type, value, s: from, e: i }); };
   const n = src.length;
   while (i < n) {
     const c = src[i];
+    from = i;
     // whitespace
     if (c === ' ' || c === '\t' || c === '\r' || c === '\n') { i++; continue; }
     // comments
@@ -46,8 +49,8 @@ function tokenize(src: string): Tok[] {
       const end = src.indexOf(']', i);
       // Orders[@ID] is a field of the row of Orders that is being looked at
       const before = toks[toks.length - 1];
-      if (end > 0 && before && (before.type === 'id' || before.type === 'qid') && /[\w']/.test(src[i - 1] ?? '')) toks.push({ type: 'op', value: '.@' });
-      if (end > 0) { toks.push({ type: 'qid', value: src.slice(i + 2, end).trim().replace(/^'|'$/g, '') }); i = end + 1; continue; }
+      if (end > 0 && before && (before.type === 'id' || before.type === 'qid') && /[\w']/.test(src[i - 1] ?? '')) push('op', '.@');
+      if (end > 0) { const name = src.slice(i + 2, end).trim().replace(/^'|'$/g, ''); from = i + 2; i = end; push('qid', name); i = end + 1; continue; }
     }
     // interpolated string $"..."
     if (c === '$' && src[i + 1] === '"') {
@@ -60,7 +63,7 @@ function tokenize(src: string): Tok[] {
         }
         buf += src[i++];
       }
-      toks.push({ type: 'istr', value: buf });
+      push('istr', buf);
       continue;
     }
     // string "..."
@@ -74,7 +77,7 @@ function tokenize(src: string): Tok[] {
         }
         buf += src[i++];
       }
-      toks.push({ type: 'str', value: buf });
+      push('str', buf);
       continue;
     }
     // quoted identifier '...'
@@ -88,34 +91,34 @@ function tokenize(src: string): Tok[] {
         }
         buf += src[i++];
       }
-      toks.push({ type: 'qid', value: buf });
+      push('qid', buf);
       continue;
     }
     // number
     if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(src[i + 1] || ''))) {
       let buf = '';
       while (i < n && /[0-9.]/.test(src[i])) buf += src[i++];
-      toks.push({ type: 'num', value: buf });
+      push('num', buf);
       continue;
     }
     // identifier
     if (isIdStart(c)) {
       let buf = '';
       while (i < n && isIdPart(src[i])) buf += src[i++];
-      toks.push({ type: 'id', value: buf });
+      push('id', buf);
       continue;
     }
     // operators
     let matched = false;
-    for (const op of OPS3) { if (src.startsWith(op, i)) { toks.push({ type: 'op', value: op }); i += op.length; matched = true; break; } }
+    for (const op of OPS3) { if (src.startsWith(op, i)) { i += op.length; push('op', op); matched = true; break; } }
     if (matched) continue;
-    for (const op of OPS2) { if (src.startsWith(op, i)) { toks.push({ type: 'op', value: op }); i += op.length; matched = true; break; } }
+    for (const op of OPS2) { if (src.startsWith(op, i)) { i += op.length; push('op', op); matched = true; break; } }
     if (matched) continue;
-    if (OPS1.includes(c)) { toks.push({ type: 'op', value: c }); i++; continue; }
+    if (OPS1.includes(c)) { i++; push('op', c); continue; }
     // unknown char, skip
     i++;
   }
-  toks.push({ type: 'eof', value: '' });
+  push('eof', '');
   return toks;
 }
 
@@ -123,21 +126,22 @@ function tokenize(src: string): Tok[] {
 // AST
 // ----------------------------------------------------------------------------
 
-type Node =
+/** s and e: where the name or the text stands in the formula, for the project view. */
+export type Node =
   | { k: 'num'; v: number }
-  | { k: 'str'; v: string }
+  | { k: 'str'; v: string; s?: number; e?: number }
   | { k: 'istr'; v: string }
   | { k: 'bool'; v: boolean }
-  | { k: 'id'; v: string }
+  | { k: 'id'; v: string; s?: number; e?: number }
   | { k: 'enumref'; path: string } // dotted enum path built lazily; not used directly
-  | { k: 'member'; obj: Node; name: string }
+  | { k: 'member'; obj: Node; name: string; s?: number; e?: number }
   | { k: 'call'; name: string; args: Node[]; rawArgs: { node: Node; alias?: string }[] }
   | { k: 'mcall'; obj: Node; name: string; args: Node[]; rawArgs: { node: Node; alias?: string }[] } // connector method call: Office365Users.MyProfile(...)
-  | { k: 'record'; fields: { key: string; value: Node }[] }
+  | { k: 'record'; fields: { key: string; value: Node; s?: number; e?: number }[] }
   | { k: 'table'; items: Node[] } // [1, 2, 3]
   | { k: 'unary'; op: string; e: Node }
   | { k: 'binary'; op: string; l: Node; r: Node }
-  | { k: 'at'; table: string; field: string }
+  | { k: 'at'; table: string; field: string; s?: number; e?: number }
   | { k: 'seq'; items: Node[] };
 
 // ----------------------------------------------------------------------------
@@ -214,7 +218,7 @@ class Parser {
     let e = this.parsePrimary();
     for (;;) {
       if (this.eatOp('%')) { e = { k: 'binary', op: '/', l: e, r: { k: 'num', v: 100 } }; continue; }
-      if (e.k === 'id' && this.eatOp('.@')) { e = { k: 'at', table: e.v, field: this.next().value }; continue; }
+      if (e.k === 'id' && this.eatOp('.@')) { const f = this.next(); e = { k: 'at', table: e.v, field: f.value, s: f.s, e: f.e }; continue; }
       if (this.isOp('.')) {
         this.next();
         const t = this.peek();
@@ -228,7 +232,7 @@ class Parser {
           this.eatOp(')');
           e = { k: 'mcall', obj: e, name, args: rawArgs.map(a => a.node), rawArgs };
         } else {
-          e = { k: 'member', obj: e, name };
+          e = { k: 'member', obj: e, name, s: t.s, e: t.e };
         }
       } else break;
     }
@@ -237,7 +241,7 @@ class Parser {
   parsePrimary(): Node {
     const t = this.peek();
     if (t.type === 'num') { this.next(); return { k: 'num', v: parseFloat(t.value) }; }
-    if (t.type === 'str') { this.next(); return { k: 'str', v: t.value }; }
+    if (t.type === 'str') { this.next(); return { k: 'str', v: t.value, s: t.s, e: t.e }; }
     if (t.type === 'istr') { this.next(); return { k: 'istr', v: t.value }; }
     if (this.isOp('(')) { this.next(); const e = this.parseSequence(); this.eatOp(')'); return e; }
     if (this.isOp('{')) { return this.parseRecord(); }
@@ -247,7 +251,7 @@ class Parser {
       this.eatOp(']');
       return { k: 'table', items };
     }
-    if (t.type === 'qid') { this.next(); return { k: 'id', v: t.value }; }
+    if (t.type === 'qid') { this.next(); return { k: 'id', v: t.value, s: t.s, e: t.e }; }
     if (t.type === 'id') {
       // boolean / blank literals
       if (t.value.toLowerCase() === 'true') { this.next(); return { k: 'bool', v: true }; }
@@ -260,7 +264,7 @@ class Parser {
         return { k: 'call', name, args: rawArgs.map(a => a.node), rawArgs };
       }
       this.next();
-      return { k: 'id', v: t.value };
+      return { k: 'id', v: t.value, s: t.s, e: t.e };
     }
     // fallback
     this.next();
@@ -281,7 +285,7 @@ class Parser {
   }
   parseRecord(): Node {
     this.eatOp('{');
-    const fields: { key: string; value: Node }[] = [];
+    const fields: { key: string; value: Node; s?: number; e?: number }[] = [];
     if (this.isOp('}')) { this.eatOp('}'); return { k: 'record', fields }; }
     for (;;) {
       const kt = this.peek();
@@ -290,7 +294,7 @@ class Parser {
       else { key = String(kt.value); this.next(); }
       this.eatOp(':');
       const value = this.parseExpr();
-      fields.push({ key, value });
+      fields.push({ key, value, s: kt.s, e: kt.e });
       if (this.eatOp(',')) continue;
       break;
     }
