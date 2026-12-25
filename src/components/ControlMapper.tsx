@@ -38,6 +38,8 @@ import {
 import { PickRenderer, MicrophoneRenderer, PdfRenderer } from './renderers/InputRenderers';
 
 /** The gallery row or component instance the control sits in. */
+/** A screen's side: the app's, unless its formula makes it larger, as Max(App.Width, 1024) does in a narrow window. */
+const whole = (side: unknown, app: unknown) => (typeof side === 'number' && typeof app === 'number' && side > app ? side : '100%');
 const ScopeContext = React.createContext<Scope | undefined>(undefined);
 /** The form a card belongs to. */
 const FormContext = React.createContext<{ key: string; item: any } | null>(null);
@@ -134,6 +136,7 @@ const ControlMapper: React.FC<ControlMapperProps> = ({
             const app = store.controls.App;
             if (!('Width' in self)) self.Width = app?.Width ?? '100%';
             if (!('Height' in self)) self.Height = app?.Height ?? '100%';
+            for (const name of ['Size', 'Orientation']) if (!(name in self)) self[name] = store.screens[control.ControlName]?.[name] ?? null;
         }
         // The size it came out at, where the container or its text decides that.
         if (measured) for (const side of ['Width', 'Height'] as const) if (measured[side] !== undefined) Object.defineProperty(self, side, { enumerable: true, configurable: true, writable: true, value: measured[side] });
@@ -244,8 +247,8 @@ const ControlMapper: React.FC<ControlMapperProps> = ({
     const positionProps = {
         x: type === 'screen' ? 0 : evaluatedControl.X,
         y: type === 'screen' ? 0 : evaluatedControl.Y,
-        width: type === 'screen' ? '100%' : fills && !upright || stretched && upright ? 'auto' : evaluatedControl.Width,
-        height: type === 'screen' ? '100%' : grows || fills && upright || stretched && !upright ? 'auto' : evaluatedControl.Height,
+        width: type === 'screen' ? whole(evaluatedControl.Width, store.controls.App?.Width) : fills && !upright || stretched && upright ? 'auto' : evaluatedControl.Width,
+        height: type === 'screen' ? whole(evaluatedControl.Height, store.controls.App?.Height) : grows || fills && upright || stretched && !upright ? 'auto' : evaluatedControl.Height,
         alignSelf: placed && !stretched ? (/center/i.test(align) ? 'center' : /end/i.test(align) ? 'flex-end' : /start/i.test(align) ? 'flex-start' : 'auto') as React.CSSProperties['alignSelf'] : undefined,
         onSize: measures ? onSize : undefined,
         spills: type === 'infobutton' || type === 'contextmenu' || type === 'commandbar' || type === 'peoplepicker' || type === 'tagpicker',

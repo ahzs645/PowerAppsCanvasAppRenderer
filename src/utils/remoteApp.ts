@@ -50,6 +50,8 @@ export interface LinkOptions {
     app: string | null;
     /** A screen to open first. */
     screen: string | null;
+    /** `size=window`: the canvas is as large as the room it has, as with Scale to fit turned off. */
+    fill: boolean;
     /** Canvas size, from `size=1366x768`. */
     size: { w: number; h: number } | null;
     /** Hide the toolbar and fit the canvas to the window. */
@@ -102,6 +104,7 @@ export function readLinkOptions(search: string = window.location.search): LinkOp
         app: params.get('app')?.trim() || built,
         screen: params.get('screen')?.trim() || null,
         size: parseSize(params.get('size')),
+        fill: params.get('size')?.toLowerCase() === 'window',
         embed: flag(params.get('embed')),
         user: parseUser(params.get('user')),
         points: params.get('text')?.toLowerCase() === 'points',

@@ -773,6 +773,8 @@ export class Evaluator {
     }
     if (obj === null && this.isVariable(node.obj)) return null; // a field of a blank record is blank
     if (obj === UNDEFINED || obj == null) {
+      // The one set of named values that is numbers, so that formulas can say Size >= ScreenSize.Medium.
+      if (node.obj.k === 'id' && node.obj.v === 'ScreenSize') { const at = ['Small', 'Medium', 'Large', 'ExtraLarge'].indexOf(node.name); if (at >= 0) return at + 1; }
       // enum reference like Align.Center / Icon.ChevronRight / 'ButtonCanvas.Appearance'.Transparent
       const path = this.enumPath(node);
       let root: Node = node, deep = 0;

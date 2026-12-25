@@ -12,7 +12,7 @@ const base = at > 0 ? process.argv[at + 1] : 'http://127.0.0.1:5199/PowerAppsCan
 const browser = await chromium.launch();
 let failed = 0, passed = 0;
 
-async function run(name, query, body) {
+async function run(name, query, body, first = query.includes('task=') ? 'lblTask' : 'lblWho') {
   const context = await browser.newContext({ viewport: { width: 1500, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'] });
   const page = await context.newPage();
   const errors = [], lines = [];
@@ -30,7 +30,7 @@ async function run(name, query, body) {
   const press = n => c(n).first().locator('button').click();
   try {
     await page.goto(`${base}?app=examples/player-check/app.json${query}`);
-    await c(query.includes('task=') ? 'lblTask' : 'lblWho').waitFor();
+    await c(first).waitFor();
     await body({ page, context, c, is, text, press });
     await is('nothing went wrong in the browser', async () => errors, []);
   } catch (e) { failed++; lines.push(`FAIL ${name}: ${String(e).slice(0, 400)}`); }
@@ -127,6 +127,18 @@ await Promise.all([
     await is('a button in view mode keeps its colours and its padding, and cannot be reached', look('btnView'), ['rgb(1, 2, 3)', '40px', true]);
     await is('a disabled button has its own colours', look('btnOff'), ['rgb(9, 9, 9)', '40px', true]);
   }),
+  run('window', '&screen=SizeScreen&size=window&embed=1', async ({ page, c, is, text }) => {
+    const at = n => async () => { const b = await c(n).first().boundingBox(); return [Math.round(b.x), Math.round(b.width)]; };
+    await is('the canvas is as large as the window', text('lblSizeNow'), '1500 in 1500, extra large');
+    await is('a control placed by a hidden one', at('lblSizeNow'), [30, 1360]);
+    await page.setViewportSize({ width: 850, height: 600 });
+    await is('it follows the window', text('lblSizeNow'), '850 in 850, medium');
+    await is('and so do the controls', at('lblSizeNow'), [10, 710]);
+    await is('and the rows of a gallery', at('lblSizeRow'), [760, 50]);
+    await page.setViewportSize({ width: 500, height: 600 });
+    await is('a screen keeps its smallest width', text('lblSizeNow'), '500 in 700, medium');
+    await is('and scrolls in a narrower window', () => page.locator('[data-app-stage]').evaluate(el => [el.scrollWidth, el.clientWidth]), [700, 500]);
+  }, 'lblSizeNow'),
 ]);
 await browser.close();
 console.log(`\n${passed} of ${passed + failed} checks passed.`);

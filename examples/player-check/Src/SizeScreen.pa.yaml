@@ -1,0 +1,43 @@
+Screens:
+  SizeScreen:
+    Properties:
+      Fill: =RGBA(255, 255, 255, 1)
+      Height: =Max(App.Height, 400)
+      Width: =Max(App.Width, 700)
+    Children:
+      - shpFrame:
+          Control: Rectangle
+          Properties:
+            Fill: =RGBA(0, 0, 0, 0)
+            Height: =SizeScreen.Height - 40
+            Visible: =false
+            Width: =SizeScreen.Width - 40
+            X: =If(SizeScreen.Width < 900, 10, 30)
+            Y: =20
+      - lblSizeNow:
+          Control: Label
+          Properties:
+            Height: =24
+            Text: =App.Width & " in " & SizeScreen.Width & ", " & Switch(SizeScreen.Size, ScreenSize.Small, "small", ScreenSize.Medium, "medium", ScreenSize.Large, "large", "extra large")
+            Width: =shpFrame.Width - 100
+            X: =shpFrame.X
+            Y: =shpFrame.Y
+      - galSizes:
+          Control: Gallery
+          Variant: Vertical
+          Properties:
+            Height: =shpFrame.Height - 40
+            Items: =["a", "b"]
+            TemplateSize: =30
+            Width: =shpFrame.Width
+            X: =shpFrame.X
+            Y: =60
+          Children:
+            - lblSizeRow:
+                Control: Label
+                Properties:
+                  Height: =24
+                  Text: =ThisItem.Value
+                  Width: =50
+                  X: =galSizes.Width - 60
+                  Y: =0

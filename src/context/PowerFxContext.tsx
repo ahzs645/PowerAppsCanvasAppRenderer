@@ -68,6 +68,7 @@ export const PowerFxProvider: React.FC<PowerFxProviderProps> = ({ children, onNa
     const [version, setTick] = useState(0);
     const startedRef = useRef<string | null>(null);
     const seededRef = useRef(false);
+    const settleAgain = useRef(false), sizes = useRef(0);
     const user = userRecord(currentUser);
 
     // Seed fake connections / data sources BEFORE App.OnStart runs, so OnStart
@@ -102,7 +103,24 @@ export const PowerFxProvider: React.FC<PowerFxProviderProps> = ({ children, onNa
     }
     // App and the screens, as formulas see them.
     const w = size?.w ?? 1366, h = size?.h ?? 768;
-    storeRef.current.screens = Object.fromEntries((screens ?? []).map(name => [name, { ControlName: name, Name: name, Width: w, Height: h, Size: w <= 600 ? 1 : w <= 900 ? 2 : w <= 1200 ? 3 : 4 }]));
+    // A screen can be larger than the app, with a Width such as Max(App.Width, 1024); the person then scrolls.
+    const sized = useRef({ w, h });
+    if (sized.current.w !== w || sized.current.h !== h) { sized.current = { w, h }; settleAgain.current = true; sizes.current++; }
+    const sideOf = (name: string, side: 'Width' | 'Height', otherwise: number) => {
+        const formula = controlNames && Object.prototype.hasOwnProperty.call(controlNames, name) && controlNames[name]?.As === 'screen' ? controlNames[name][side] : undefined;
+        if (typeof formula === 'number') return formula;
+        if (typeof formula !== 'string') return otherwise;
+        try { const value = Number(new Evaluator(storeRef.current, hostRef.current ?? {}, { User: user }).eval(parseFormula(formula))); return value > 0 ? value : otherwise; } catch { return otherwise; }
+    };
+    storeRef.current.screens = Object.fromEntries((screens ?? []).map(name => {
+        const screen: any = { ControlName: name, Name: name };
+        const once = (key: string, read: () => unknown) => { let done = false, value: unknown; Object.defineProperty(screen, key, { enumerable: true, configurable: true, get: () => { if (!done) { done = true; value = read(); } return value; } }); };
+        once('Width', () => sideOf(name, 'Width', w));
+        once('Height', () => sideOf(name, 'Height', h));
+        once('Size', () => (screen.Width < 600 ? 1 : screen.Width < 900 ? 2 : screen.Width < 1200 ? 3 : 4));
+        once('Orientation', () => (screen.Width > screen.Height ? 'Layout.Horizontal' : 'Layout.Vertical'));
+        return [name, screen];
+    }));
     storeRef.current.controls.App = { ControlName: 'App', Width: w, Height: h, DesignWidth: w, DesignHeight: h, MinScreenWidth: 320, MinScreenHeight: 320, SizeBreakpoints: [{ Value: 600 }, { Value: 900 }, { Value: 1200 }], ActiveScreen: storeRef.current.screens[activeScreen ?? ''] ?? null, StudioVersion: '3.0.0' };
 
     // Select() is queued, as in Power Apps: the other formula runs when the current one has finished.
@@ -171,6 +189,8 @@ export const PowerFxProvider: React.FC<PowerFxProviderProps> = ({ children, onNa
     }, []);
 
     const settleRef = useRef(0);
+    // The window has another size: what reads another control's place may need a few drawings again.
+    if (settleAgain.current) { settleAgain.current = false; settleRef.current = 0; }
     // Many controls may change in one drawing: together they ask for one more, and count as one.
     const askedRef = useRef(false);
     useLayoutEffect(() => { askedRef.current = false; }, [version]);
@@ -213,7 +233,7 @@ export const PowerFxProvider: React.FC<PowerFxProviderProps> = ({ children, onNa
         if (!quiet) { settleRef.current = 0; setTick(t => t + 1); }
     }, []);
 
-    const value: PowerFxContextValue = { evaluate, execute, registerControl, setLive, store: storeRef.current, version };
+    const value: PowerFxContextValue = { evaluate, execute, registerControl, setLive, store: storeRef.current, version: version + sizes.current * 1e6 }; // another size makes every formula run again, as a change of data does
 
     return <PowerFxContext.Provider value={value}>{children}</PowerFxContext.Provider>;
 };

@@ -125,8 +125,9 @@ const Preview: React.FC = () => {
         return { ...connConfig, dataSources };
     }, [connConfig, kept, settings.refuse]);
 
+    const sizeRef = React.useRef<Size | undefined>(undefined);
     const firstScreen = React.useCallback((loaded: LoadedApp, connections: ConnectionsConfig | null, user: PlayerUser | null, params: Record<string, string>) =>
-        (loaded.startFormula && startScreenOf(loaded.startFormula, loaded.names, connections, user, params)) || loaded.startScreen || loaded.names[0], []);
+        (loaded.startFormula && startScreenOf(loaded.startFormula, loaded.names, connections, user, params, sizeRef.current)) || loaded.startScreen || loaded.names[0], []);
 
     const notify = React.useCallback((text: string, type = 'NotificationType.Information', timeout = 10000) => {
         const id = ++bannerId.current;
@@ -148,7 +149,9 @@ const Preview: React.FC = () => {
         setAppKey(k => k + 1);
     }, [app, connConfig, firstScreen]);
 
-    const [size, setSize] = React.useState<Size>(link.size ?? { w: 1366, h: 768 });
+    const [chosen, setSize] = React.useState<Size>(link.size ?? { w: 1366, h: 768 });
+    // The canvas is as large as the room it has, and changes with the window: Power Apps with Scale to fit turned off.
+    const [follows, setFollows] = React.useState(link.fill);
     const [zoom, setZoom] = React.useState<'fit' | number>('fit');
     const [avail, setAvail] = React.useState({ w: 1200, h: 700 });
     const stageRef = React.useRef<HTMLDivElement>(null);
@@ -161,7 +164,9 @@ const Preview: React.FC = () => {
         return () => window.removeEventListener('resize', measure);
     }, [link.embed, status]);
 
-    const scale = zoom === 'fit' ? Math.min(1, avail.w / size.w, avail.h / size.h) : zoom;
+    const size: Size = follows ? { w: Math.max(120, Math.floor(avail.w)), h: Math.max(120, Math.floor(avail.h)) } : chosen;
+    React.useLayoutEffect(() => { sizeRef.current = size; });
+    const scale = follows ? 1 : zoom === 'fit' ? Math.min(1, avail.w / size.w, avail.h / size.h) : zoom;
     const presetMatch = SIZE_PRESETS.find(p => p.w === size.w && p.h === size.h);
 
     const loadFiles = React.useCallback((files: { name: string; text: string }[], title: string, screen?: string | null) => {
@@ -298,21 +303,22 @@ const Preview: React.FC = () => {
                     <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12 }}>
                         {/* Canvas size preset */}
                         <select
-                            value={presetMatch ? presetMatch.label : 'custom'}
-                            onChange={e => { const p = SIZE_PRESETS.find(x => x.label === e.target.value); if (p) setSize({ w: p.w, h: p.h }); }}
+                            value={follows ? 'window' : presetMatch ? presetMatch.label : 'custom'}
+                            onChange={e => { setFollows(e.target.value === 'window'); const p = SIZE_PRESETS.find(x => x.label === e.target.value); if (p) setSize({ w: p.w, h: p.h }); }}
                             title="Canvas size preset"
                             style={inputStyle}
                         >
                             {SIZE_PRESETS.map(p => <option key={p.label} value={p.label}>{p.label}</option>)}
+                            <option value="window">Follow the window</option>
                             <option value="custom" disabled>Custom…</option>
                         </select>
                         {/* Custom width × height */}
                         <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: '#9aa0ab' }}>
-                            <input type="number" min={120} max={4096} value={size.w}
+                            <input type="number" min={120} max={4096} value={size.w} disabled={follows}
                                 onChange={e => setSize(s => ({ ...s, w: Math.max(120, Number(e.target.value) || 0) }))}
                                 style={{ ...inputStyle, width: 64 }} title="Width (px)" />
                             ×
-                            <input type="number" min={120} max={4096} value={size.h}
+                            <input type="number" min={120} max={4096} value={size.h} disabled={follows}
                                 onChange={e => setSize(s => ({ ...s, h: Math.max(120, Number(e.target.value) || 0) }))}
                                 style={{ ...inputStyle, width: 64 }} title="Height (px)" />
                         </span>
@@ -393,7 +399,7 @@ const Preview: React.FC = () => {
                         {/* Outer reserves the scaled footprint; inner renders at true size and is transform-scaled. */}
                         <div style={{ width: size.w * scale, height: size.h * scale, flex: '0 0 auto' }}>
                             <TextScaleContext.Provider value={settings.points ? POINTS : 1}><div data-app-stage style={{
-                                width: size.w, height: size.h, position: 'relative', overflow: 'hidden',
+                                width: size.w, height: size.h, position: 'relative', overflow: 'auto', // a screen larger than the app scrolls
                                 background: '#fff', boxShadow: '0 8px 40px rgba(0,0,0,0.5)',
                                 transform: `scale(${scale})`, transformOrigin: 'top left',
                             }}>
